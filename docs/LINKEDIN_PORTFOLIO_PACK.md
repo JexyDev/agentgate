@@ -4,7 +4,7 @@
 
 ## 1. Evidence brief (verified from this repo)
 - **Repository:** `https://github.com/JexyDev/agentgate` (MIT, public)
-- **Stack:** Node.js 22 (strict TypeScript 5.8), built-in `node:sqlite` + PostgreSQL 16 RLS migrations, React 19, Vite 6, Tailwind CSS 4, Zod 3.25, Docker (non-root), GitHub Actions CI.
+- **Stack:** Node.js 22 (strict TypeScript 5.8), built-in `node:sqlite` + PostgreSQL 16 RLS migrations, React 19, Vite 6, Tailwind CSS 4, Zod 4.6, Docker (non-root), GitHub Actions CI.
 - **Verified tests:** `14/14` passing via `node:test` (`npm test`).
 - **Verified benchmark:** `2,483 invocations/sec`, `p50 0.332 ms`, `p95 0.577 ms` (500 iterations, in-memory dry-run).
 - **Key limitations stated honestly:** Upstream MCP execution currently uses a built-in sandbox tool registry; live PostgreSQL repository adapter and remote HTTP proxy forwarding are planned for v1.1.
