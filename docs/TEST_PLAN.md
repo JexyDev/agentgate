@@ -1,4 +1,4 @@
-# Test Plan — AgentGate v1.0.0
+# Test Plan — AgentGate v1.2.0
 
 ## Test layers
 
@@ -25,8 +25,18 @@
    - Secret Vault create & rotate never leaks plaintext.
    - Scoped API key creation, authorized `audit/verify`, unauthorized `403` scope rejection.
    - Prometheus `/metrics` & OpenAPI 3.1 `/api/v1/openapi.json`.
-4. **Static & build verification (`scripts/verify-all.sh`):**
-   - `tsc --noEmit`, ESLint flat config, Prettier check, `vite build`, and benchmark smoke run.
+   - v1.2.0 lifecycle parity: `PATCH /api/v1/servers/:id` (`paused` blocks execution in Stage 1), `DELETE /api/v1/webhooks/:id`, and API key revocation.
+4. **Upstream proxy & PostgreSQL RLS helper (`tests/upstream-proxy.test.ts`):**
+   - Decrypted AES-256-GCM Bearer injection, transient HTTP 503 retry recovery, and SSRF target blocking.
+   - `FORCE ROW LEVEL SECURITY` transaction helper (`set_config(..., true)`, commit/rollback, tenant UUID validation).
+5. **Security bug-hunt regressions (`tests/bug-hunt-regressions.test.ts`):**
+   - IPv6/IPv4-mapped/trailing-dot/CGNAT/`.local`/`.internal` SSRF blocking.
+   - Early 4xx attempt count & non-JSON 200 handling.
+   - Inherited prototype lookup blocking in policy argument evaluation.
+   - Valid vs false-positive Indonesian NIK precision.
+   - Positive-int SQLite `LIMIT` parsing, centralized `APP_VERSION`, last-owner protection (`409`), and revoked Vault secret blocking (`409`).
+6. **Static & build verification (`scripts/verify-all.sh`):**
+   - `tsc --noEmit`, ESLint flat config, Prettier check, `vite build`, `23/23` tests across `10` suites, and benchmark smoke run.
 
 ## Running locally
 ```bash
@@ -34,4 +44,4 @@ npm run verify
 ```
 
 ## Known gap
-Browser-driven E2E tests (Playwright clicking through React pages) are planned for v1.1; currently UI compilation is verified via `tsc --noEmit` + `vite build`, and backend APIs are verified via HTTP integration tests.
+Browser-driven E2E tests (Playwright clicking through React pages) are planned for v1.3+; currently UI compilation is verified via `tsc --noEmit` + `vite build`, and backend APIs are verified via HTTP integration tests.

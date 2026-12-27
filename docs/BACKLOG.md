@@ -1,4 +1,4 @@
-# Engineering Backlog — AgentGate v1.0.0
+# Engineering Backlog — AgentGate v1.2.0
 
 ## Epics & User Stories
 
@@ -31,8 +31,12 @@
 - **US-4.2:** As a maintainer, I want automated GitHub Actions CI, Docker image verification, non-root container builds, and documented deployment/runbook guides.
   - *Status:* Done (`.github/workflows/`, `Dockerfile`, `docker-compose.yml`).
 
-## Roadmap (v1.1+ candidates)
-- Live PostgreSQL repository adapter using `pg` alongside `node:sqlite` (migrations already prepared in `migrations/postgres/`).
-- Real upstream HTTP/SSE MCP proxy forwarding with per-server vault secret header injection.
+## Completed in v1.1.0 – v1.2.0
+- **v1.1.0:** Remote HTTP MCP upstream proxy (`src/mcp/http-proxy.ts`) with AES-256-GCM Vault secret injection, bounded retry backoff, and PostgreSQL 16 `FORCE RLS` transaction helper (`src/db/postgres-adapter.ts`).
+- **v1.1.1:** Security bug-hunt hardening (`tests/bug-hunt-regressions.test.ts`): IPv6/IPv4-mapped/CGNAT/trailing-dot/`.local`/`.internal` SSRF blocking, SQLite `LIMIT NaN` guard, policy prototype traversal prevention, revoked Vault secret rejection (`409`), last-owner protection (`409`), and refined NIK validation.
+- **v1.2.0:** Full CRUD UI/API parity (`PATCH /api/v1/servers/:id` with active pause enforcement in `McpGateway`, `DELETE /api/v1/webhooks/:id`, Registry/Webhooks/Team/Audit UI forms and CSV/JSON export).
+
+## Roadmap (v1.3+ candidates)
+- Wire full live PostgreSQL repository adapter using `pg` alongside `node:sqlite` (migrations and RLS helper already prepared).
 - OpenTelemetry OTLP exporter for Jaeger/Grafana Tempo/SigNoz.
 - Playwright browser E2E test suite in CI.

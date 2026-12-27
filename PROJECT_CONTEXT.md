@@ -4,10 +4,12 @@
 - **Purpose:** Multi-tenant Model Context Protocol (MCP) security gateway, declarative policy engine, Human-in-the-Loop (HITL) approval workflow, AES-256-GCM secret vault, webhook DLQ engine, tamper-evident SHA-256 audit log, and web observability control plane.
 - **Stack:**
   - **Runtime:** Node.js `>=22.13.0` (ESM, strict TypeScript 5.8)
-  - **Database:** Built-in `node:sqlite` (WAL + foreign keys) for zero-setup local dev & CI; PostgreSQL 16 + Row-Level Security (RLS) migrations in `migrations/postgres/` for production deployment
+  - **Database:** Built-in `node:sqlite` (WAL + foreign keys) for zero-setup local dev & CI; PostgreSQL 16 + `FORCE ROW LEVEL SECURITY` (RLS) migrations in `migrations/postgres/` and transaction helper (`src/db/postgres-adapter.ts`) for production deployment
+  - **Upstream Proxy:** Built-in safe sandbox registry (`src/mcp/upstream-registry.ts`) plus remote HTTP MCP upstream proxy (`src/mcp/http-proxy.ts`) with AES-256-GCM Vault secret injection and SSRF blocking
   - **Frontend:** React 19, Vite 6, Tailwind CSS 4, Lucide Icons, zero bloated chart libraries (crisp accessible SVG charts)
   - **Validation:** Zod 4.6 on every API, config, and MCP JSON-RPC boundary
-  - **Testing:** `node:test` + `node:assert/strict` (unit, gateway pipeline, RBAC/tenant isolation, HTTP integration)
+  - **Testing:** `node:test` + `node:assert/strict` (`23/23` tests across `10` suites covering unit, DLP, policy, audit chain, upstream proxy, PG16 RLS helper, v1.1.1 security regressions, and HTTP/MCP E2E)
+  - **Current Version:** `v1.2.0` (`src/shared/version.ts`)
   - **CI/CD:** GitHub Actions (`.github/workflows/ci.yml` and `.github/workflows/docker.yml`)
 - **Roles (Fail-Closed RBAC):**
   - `owner`, `security_admin`, `developer`, `approver`, `auditor`

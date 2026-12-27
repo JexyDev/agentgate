@@ -1,8 +1,8 @@
 # Product Requirements Document (PRD) — AgentGate
 
-- **Version:** 1.0.0
-- **Date:** December 27, 2026
-- **Status:** Implemented (v1.0.0)
+- **Version:** 1.2.0
+- **Date:** December 28, 2026
+- **Status:** Implemented (v1.2.0 — local runtime on `node:sqlite`, PG16 RLS helper ready)
 - **Repository:** `https://github.com/JexyDev/agentgate`
 
 ## 1. Problem statement
@@ -40,14 +40,14 @@ Direct inspection of `github.com/trending` confirmed strong developer demand aro
 - Deliver an interactive dark-mode-first web control plane covering overview metrics, trace waterfalls, HITL approvals, policy simulation, agent quarantine, vault rotation, webhook DLQ replay, audit verification, and RBAC matrix management.
 - Ship zero-setup local persistence (`node:sqlite`) alongside production PostgreSQL 16 + Row-Level Security (RLS) migrations and Docker Compose.
 
-### Non-goals (v1.0.0)
+### Non-goals (v1.2.0)
 - Billing/payment processing or hosted multi-region SaaS operations.
 - Automatic external social posting or third-party SSO/SAML identity federation.
-- Arbitrary remote upstream HTTP proxy execution in default sandbox mode (simulated upstream registry is shipped safely out of the box).
+- Full live PostgreSQL repository replacement (migrations and `FORCE RLS` transaction helper are shipped; local runtime still defaults to `node:sqlite`).
 
 ## 5. Success metrics (engineering acceptance)
 
-- All unit, gateway, RBAC, tenant-isolation, and HTTP integration tests pass (`14/14` in `npm test`).
+- All unit, gateway, RBAC, tenant-isolation, upstream proxy, security regression, and HTTP integration tests pass (`23/23` across `10` suites in `npm test`).
 - TypeScript strict check (`tsc --noEmit`), ESLint (`no-explicit-any`), Prettier check, backend build, and web build succeed with zero errors.
 - Local 5-stage pipeline dry-run benchmark measured on Node 22 (`scripts/benchmark.ts`): recorded in [PERFORMANCE_BENCHMARK.md](./PERFORMANCE_BENCHMARK.md).
 - Production container builds as non-root (`agentgate`) with read-only root filesystem support in `docker-compose.yml`.

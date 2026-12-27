@@ -36,10 +36,10 @@ A live OpenAPI 3.1 document is served at `GET /api/v1/openapi.json`.
 - `POST /api/v1/simulator/evaluate` (`simulator:run`)
 - `GET /api/v1/policies`, `POST /api/v1/policies`, `PATCH /api/v1/policies/:id`, `DELETE /api/v1/policies/:id` (`policies:read` / `policies:write`)
 - `GET /api/v1/approvals`, `POST /api/v1/approvals/:id/approve`, `POST /api/v1/approvals/:id/reject` (`approvals:read` / `approvals:decide`)
-- `GET /api/v1/servers`, `POST /api/v1/servers` (`servers:read` / `servers:write`)
+- `GET /api/v1/servers`, `POST /api/v1/servers`, `PATCH /api/v1/servers/:id`, `POST /api/v1/servers/:id/proxy-call` (`servers:read` / `servers:write` / `mcp:invoke`)
 - `GET /api/v1/agents`, `POST /api/v1/agents`, `POST /api/v1/agents/:id/quarantine`, `POST /api/v1/agents/:id/restore`
 - `GET /api/v1/vault`, `POST /api/v1/vault`, `POST /api/v1/vault/:id/rotate`, `POST /api/v1/vault/:id/revoke`
-- `GET /api/v1/webhooks`, `POST /api/v1/webhooks`, `GET /api/v1/webhooks/deliveries`, `POST /api/v1/webhooks/deliveries/:id/replay`
+- `GET /api/v1/webhooks`, `POST /api/v1/webhooks`, `DELETE /api/v1/webhooks/:id`, `GET /api/v1/webhooks/deliveries`, `POST /api/v1/webhooks/deliveries/:id/replay`
 - `GET /api/v1/audit`, `GET /api/v1/audit/verify`, `GET /api/v1/audit/export?format=json|csv`
 - `GET /api/v1/members`, `POST /api/v1/members`, `PATCH /api/v1/members/:id`
 - `GET /api/v1/api-keys`, `POST /api/v1/api-keys`, `POST /api/v1/api-keys/:id/revoke`

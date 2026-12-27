@@ -4,7 +4,7 @@ Multi-tenant **Model Context Protocol (MCP) security gateway**, declarative poli
 
 Built with strict **TypeScript**, **Node.js 22**, built-in **`node:sqlite`** (plus **PostgreSQL 16 + RLS** production migrations), **React 19**, **Vite 6**, **Tailwind CSS 4**, **Zod**, **Docker**, and **GitHub Actions CI**.
 
-> **Status note (v1.0.0):** Upstream tool execution uses a built-in safe sandbox registry (`src/mcp/upstream-registry.ts`), and local runtime persistence uses `node:sqlite`. Production PostgreSQL 16 + Row-Level Security migrations are included under `migrations/postgres/` and provisioned by `docker-compose.yml`; wiring a live `pg` adapter and remote HTTP proxy forwarding are planned for v1.1.
+> **Status note (v1.2.0):** Local runtime persistence uses built-in `node:sqlite` (WAL + foreign keys), alongside PostgreSQL 16 + `FORCE ROW LEVEL SECURITY` migrations (`migrations/postgres/`) and a transaction helper (`src/db/postgres-adapter.ts`). Remote HTTP MCP upstream proxy forwarding (`src/mcp/http-proxy.ts`) supports AES-256-GCM Vault secret injection and hardened SSRF defenses (`v1.1.1`). Full CRUD UI/API parity and paused-server enforcement are active on `main` (`v1.2.0`).
 
 ## Architecture
 
@@ -72,10 +72,10 @@ docker compose up -d --build
 npm run verify
 ```
 
-Measured locally on Node.js `v22.23.4` (December 27, 2026):
-- `npm test`: **14/14 passed** (unit, DLP, policy, hash-chain, state machine, rate limiter, HTTP/MCP E2E).
-- `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run build:web`: **0 errors**.
-- `npm run benchmark -- --iterations 500` (in-memory dry-run): **2,483 invocations/sec**, **p50 0.332 ms**, **p95 0.577 ms**, **p99 2.405 ms**.
+Measured locally on Node.js `v22` (December 28, 2026, `v1.2.0`):
+- `npm test`: **23/23 passed across 10 suites** (unit, DLP, policy, hash-chain, state machine, rate limiter, HTTP upstream proxy & SSRF guards, PostgreSQL 16 RLS helper, v1.1.1 bug-hunt regressions, and HTTP/MCP E2E including v1.2.0 pause/webhook/API-key parity).
+- `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run build:web`: **0 errors** (`vite build` in `3.91s`).
+- `scripts/verify-all.sh` benchmark smoke (`100` iterations, in-memory `node:sqlite`, `dryRun`): **1,565 invocations/sec**, **p50 0.492 ms**, **p95 1.123 ms**, **p99 5.402 ms** *(does not measure production network or database RTT)*.
 
 ## Documentation
 

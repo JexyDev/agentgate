@@ -1,33 +1,38 @@
-# Portfolio & LinkedIn Content Pack — AgentGate
+# Portfolio & LinkedIn Content Pack — AgentGate v1.2.0
 
 *Status: Draft ready for manual review and posting. No content has been published automatically.*
 
-## 1. Evidence brief (verified from this repo)
-- **Repository:** `https://github.com/JexyDev/agentgate` (MIT, public)
-- **Stack:** Node.js 22 (strict TypeScript 5.8), built-in `node:sqlite` + PostgreSQL 16 RLS migrations, React 19, Vite 6, Tailwind CSS 4, Zod 4.6, Docker (non-root), GitHub Actions CI.
-- **Verified tests:** `14/14` passing via `node:test` (`npm test`).
-- **Verified benchmark:** `2,483 invocations/sec`, `p50 0.332 ms`, `p95 0.577 ms` (500 iterations, in-memory dry-run).
-- **Key limitations stated honestly:** Upstream MCP execution currently uses a built-in sandbox tool registry; live PostgreSQL repository adapter and remote HTTP proxy forwarding are planned for v1.1.
+## 1. Evidence brief (verified from this repo, Dec 28, 2026)
+- **Repository:** `https://github.com/JexyDev/agentgate` (MIT, public, `v1.2.0` on `main`)
+- **Stack:** Node.js 22 (strict TypeScript 5.8), built-in `node:sqlite` + PostgreSQL 16 `FORCE RLS` migrations & transaction helper, React 19, Vite 6, Tailwind CSS 4, Zod 4.6, Docker (non-root), GitHub Actions CI.
+- **Verified tests:** `23/23` passing across `10` suites via `node:test` (`npm test` / `npm run verify`).
+- **Verified benchmark smoke (`verify-all.sh`, 100 iterations, in-memory dry-run):** `1,565 invocations/sec`, `p50 0.492 ms`, `p95 1.123 ms`, `p99 5.402 ms` *(does not measure network or production DB RTT)*.
+- **Key limitations stated honestly:** Local runtime persistence still defaults to `node:sqlite`; full live PostgreSQL repository wiring and Playwright browser E2E tests are planned for v1.3+.
 
 ## 2. LinkedIn Projects section summary (English)
 **AgentGate — Open-Source MCP Security Gateway & Observability Control Plane**
-Designed and built a multi-tenant control plane for Model Context Protocol (MCP) tool invocations in TypeScript, Node.js 22, and React 19. Implemented a 5-stage interception pipeline (tenant/quarantine check, token-bucket rate limiting, DLP secret/PII redaction including Indonesian NIK, priority policy engine, and HITL approval queue), AES-256-GCM secret vault, SHA-256 hash-chain audit log, HMAC-signed webhook DLQ, PostgreSQL 16 RLS migrations, and GitHub Actions CI.
+Designed and built a multi-tenant control plane for Model Context Protocol (MCP) tool invocations in TypeScript, Node.js 22, and React 19. Implemented a 5-stage interception pipeline (tenant/quarantine/paused-server checks, token-bucket rate limiting, DLP secret/PII redaction including Indonesian NIK, priority policy engine, and HITL approval queue), AES-256-GCM secret vault, SHA-256 hash-chain audit log, HMAC-signed webhook DLQ, HTTP upstream proxy with hardened SSRF defenses (`v1.1.1`), PostgreSQL 16 `FORCE RLS` transaction helper, full CRUD UI/API parity (`v1.2.0`), and GitHub Actions CI (`23/23` automated tests passing across `10` suites).
 
-## 3. LinkedIn post draft (Bahasa Indonesia — EYD V)
-Saat menghubungkan agen AI ke tool eksternal lewat Model Context Protocol (MCP), ada tiga celah yang sering terlewat: perintah destruktif tanpa persetujuan manusia, kebocoran API key/PII ke log, dan absennya jejak audit yang tahan modifikasi.
+## 3. LinkedIn post draft (Bahasa Indonesia — EYD V, Post #6 Bug-Hunt Angle)
+Setelah merilis proyek belajar open-source AgentGate (v1.1.0), saya melakukan sesi bug-hunt terhadap kode sendiri sebelum menambah fitur baru — dan justru menemukan beberapa celah klasik yang mudah terlewat.
 
-Saya membangun **AgentGate** (`github.com/JexyDev/agentgate`, open-source MIT) sebagai ruang kendali keamanan multi-tenant untuk alur kerja MCP.
+Saat menguji ulang gateway MCP multi-tenant yang saya bangun dengan TypeScript dan Node.js 22, ada tiga temuan nyata yang langsung saya perbaiki di rilis v1.1.1 (PR #4 pada branch main):
 
-Beberapa keputusan teknis yang saya terapkan:
-- **Pipeline intersepsi 5 tahap:** cek status karantina & isolasi tenant → token-bucket rate limiter → pemindai DLP (AWS/OpenAI/GitHub token, JWT, kartu kredit Luhn, NIK Indonesia) → evaluator kebijakan berbasis prioritas → eksekusi sandbox atau antrean Human-in-the-Loop (HITL).
-- **Vault & audit:** kredensial dienkripsi dengan AES-256-GCM (respons API hanya menampilkan preview tersamar) dan setiap mutasi sensitif dirangkai dalam hash chain SHA-256 yang bisa diverifikasi ulang.
-- **RBAC fail-closed 5 peran:** `owner`, `security_admin`, `developer`, `approver`, dan `auditor`, lengkap dengan API key ber-scope (`ag_live_...`).
-- **Verifikasi terukur:** 14/14 tes otomatis (`node:test`) lulus, typecheck/lint/format/build hijau, dan benchmark dry-run pipeline in-memory mencatat `p50 0.332 ms` / `p95 0.577 ms` (500 iterasi di Node.js 22).
+1. Celah bypass pada validasi SSRF (webhook dan upstream proxy)
+Pengecekan host yang hanya menyaring localhost atau rentang IPv4 dasar ternyata bisa ditembus variasi IPv6 loopback ([::1]), IPv4-mapped IPv6 ([::ffff:127.0.0.1]), rentang CGNAT (100.64.0.0/10), trailing dot (localhost.), serta domain lokal (.local dan .internal).
 
-Catatan keterbatasan v1.0.0: eksekusi tool upstream saat ini memakai sandbox bawaan dan persistensi lokal memakai `node:sqlite` (skema PostgreSQL 16 + RLS sudah disiapkan untuk tahap berikutnya).
+2. Akses properti warisan di policy engine
+Membaca argumen tool tanpa membatasi ke own-properties (hasOwnProperty) dan tanpa memblokir __proto__, constructor, atau prototype berisiko memicu lookup properti yang tidak diinginkan saat evaluasi aturan.
 
-Repositori publik: `https://github.com/JexyDev/agentgate`
+3. Edge-case validasi input dan state lifecycle
+Parameter query seperti limit=abc sebelumnya memicu error datatype mismatch di SQLite. Selain itu, secret Vault yang sudah di-revoke dan upaya menonaktifkan owner aktif terakhir perlu ditolak eksplisit dengan HTTP 409.
 
-Menurut Anda, guardrail apa yang paling krusial sebelum memberi agen AI akses ke tool produksi?
+Status terbaru di branch main (v1.2.0, PR #5): kontrol pause server di Stage 1 gateway, paritas CRUD UI/API, dan 23/23 tes otomatis (10 suites) lulus lewat npm run verify serta GitHub Actions CI.
 
-#TypeScript #ModelContextProtocol #AppSec #SoftwareEngineering #OpenSource
+Keterbatasan jujur: ini tetap proyek belajar pribadi (siswa SMK PPLG), bukan produk produksi yang sudah diaudit pentester eksternal, dan runtime lokal masih memakai node:sqlite.
+
+Repositori publik (MIT): https://github.com/JexyDev/agentgate
+
+Menurut Anda, celah validasi input atau edge-case SSRF apa yang paling sering lolos saat code review awal?
+
+#SoftwareEngineering #ApplicationSecurity #TypeScript #LearningInPublic
