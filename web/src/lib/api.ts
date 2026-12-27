@@ -76,21 +76,29 @@ export async function apiFetch<T>(
   return data as T;
 }
 
-export async function downloadAuditCsv(): Promise<void> {
+export async function downloadAuditExport(format: "csv" | "json"): Promise<void> {
   const token = getStoredToken();
-  const res = await fetch("/api/v1/audit/export?format=csv", {
+  const res = await fetch(`/api/v1/audit/export?format=${format}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!res.ok) {
-    throw new ApiError(res.status, "EXPORT_FAILED", `CSV export failed (${res.status})`);
+    throw new ApiError(
+      res.status,
+      "EXPORT_FAILED",
+      `${format.toUpperCase()} export failed (${res.status})`,
+    );
   }
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "agentgate-audit.csv";
+  a.download = `agentgate-audit.${format}`;
   document.body.appendChild(a);
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+export function downloadAuditCsv(): Promise<void> {
+  return downloadAuditExport("csv");
 }

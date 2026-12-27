@@ -38,6 +38,7 @@ import {
   simulateInvocationSchema,
   updateMemberSchema,
   updatePolicySchema,
+  updateServerStatusSchema,
 } from "../shared/schemas.js";
 import { authenticateRequest, requirePermission } from "./auth-middleware.js";
 import {
@@ -477,6 +478,26 @@ export function createRequestHandler(deps: RouterDeps) {
           return;
         }
 
+        const serverStatusMatch = /^\/api\/v1\/servers\/([^/]+)$/.exec(pathname);
+        if (method === "PATCH" && serverStatusMatch?.[1]) {
+          requirePermission(auth, "servers:write");
+          const serverId = decodeURIComponent(serverStatusMatch[1]);
+          const body = parseWithSchema(updateServerStatusSchema, await readJsonBody(req));
+          const updated = deps.repo.setServerStatus(auth.tenantId, serverId, body.status);
+          if (!updated) throw new HttpError(404, "NOT_FOUND", "MCP server not found.");
+          deps.repo.appendAudit({
+            tenantId: auth.tenantId,
+            actorEmail: auth.actorEmail,
+            actorRole: auth.role,
+            action: "server.status_updated",
+            resourceType: "mcp_server",
+            resourceId: serverId,
+            summary: `Set MCP server "${updated.name}" status to ${updated.status}`,
+          });
+          sendJson(res, 200, { server: updated });
+          return;
+        }
+
         const proxyMatch = /^\/api\/v1\/servers\/([^/]+)\/proxy-call$/.exec(pathname);
         if (method === "POST" && proxyMatch?.[1]) {
           requirePermission(auth, "mcp:invoke");
@@ -729,6 +750,25 @@ export function createRequestHandler(deps: RouterDeps) {
             summary: `Created webhook "${endpoint.name}" for ${endpoint.events.join(", ")}`,
           });
           sendJson(res, 201, { endpoint, signingSecretPreview: maskSecret(rawSecret) });
+          return;
+        }
+
+        const webhookDeleteMatch = /^\/api\/v1\/webhooks\/([^/]+)$/.exec(pathname);
+        if (method === "DELETE" && webhookDeleteMatch?.[1]) {
+          requirePermission(auth, "webhooks:write");
+          const whId = decodeURIComponent(webhookDeleteMatch[1]);
+          const deleted = deps.repo.deleteWebhookEndpoint(auth.tenantId, whId);
+          if (!deleted) throw new HttpError(404, "NOT_FOUND", "Webhook endpoint not found.");
+          deps.repo.appendAudit({
+            tenantId: auth.tenantId,
+            actorEmail: auth.actorEmail,
+            actorRole: auth.role,
+            action: "webhook.deleted",
+            resourceType: "webhook_endpoint",
+            resourceId: whId,
+            summary: `Deleted webhook endpoint ${whId}`,
+          });
+          sendJson(res, 200, { deleted: true });
           return;
         }
 

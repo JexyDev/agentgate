@@ -232,6 +232,66 @@ describe("AgentGate HTTP API & MCP Gateway E2E", () => {
       const openapi = await reqJson(baseUrl, "/api/v1/openapi.json");
       assert.equal(openapi.status, 200);
       assert.equal(openapi.json.openapi, "3.1.0");
+
+      // v1.2: Pause server -> blocks invocation -> reactivate server
+      const serversList = await reqJson(baseUrl, "/api/v1/servers", { token: ownerToken });
+      const ghServer = (serversList.json.servers as Array<{ id: string; name: string }>).find(
+        (s) => s.name === "github-ops-mcp",
+      );
+      assert.ok(ghServer);
+      const pauseRes = await reqJson(baseUrl, `/api/v1/servers/${ghServer.id}`, {
+        method: "PATCH",
+        token: ownerToken,
+        body: { status: "paused" },
+      });
+      assert.equal(pauseRes.status, 200);
+      const pausedCall = await reqJson(baseUrl, "/api/v1/simulator/evaluate", {
+        method: "POST",
+        token: ownerToken,
+        body: {
+          agentName: "release-copilot",
+          serverName: "github-ops-mcp",
+          toolName: "pr_list",
+          arguments: {},
+        },
+      });
+      assert.equal(pausedCall.status, 200);
+      assert.equal(pausedCall.json.decision, "DENY");
+      await reqJson(baseUrl, `/api/v1/servers/${ghServer.id}`, {
+        method: "PATCH",
+        token: ownerToken,
+        body: { status: "active" },
+      });
+
+      // v1.2: Create & delete webhook endpoint
+      const newWh = await reqJson(baseUrl, "/api/v1/webhooks", {
+        method: "POST",
+        token: ownerToken,
+        body: {
+          name: "Temp Hook",
+          url: "https://hooks.example.com/temp",
+          events: ["policy.denied"],
+        },
+      });
+      assert.equal(newWh.status, 201);
+      const whId = (newWh.json.endpoint as { id: string }).id;
+      const delWh = await reqJson(baseUrl, `/api/v1/webhooks/${whId}`, {
+        method: "DELETE",
+        token: ownerToken,
+      });
+      assert.equal(delWh.status, 200);
+
+      // v1.2: Revoke API key -> subsequent call rejected 401
+      const keyId = (keyRes.json.apiKey as { id: string }).id;
+      const revokeRes = await reqJson(baseUrl, `/api/v1/api-keys/${keyId}/revoke`, {
+        method: "POST",
+        token: ownerToken,
+      });
+      assert.equal(revokeRes.status, 200);
+      const revokedUse = await reqJson(baseUrl, "/api/v1/audit/verify", {
+        headers: { "X-Api-Key": rawKey },
+      });
+      assert.equal(revokedUse.status, 401);
     } finally {
       app.server.close();
       app.db.close();

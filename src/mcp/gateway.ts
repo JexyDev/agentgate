@@ -51,12 +51,13 @@ export class McpGateway {
     const toolDef = server?.tools.find((t) => t.name === input.toolName);
     const effectiveRole: Role = agent?.roleScope ?? input.actorRole;
 
-    if (agent && agent.status === "quarantined") {
+    if (agent && (agent.status === "quarantined" || agent.status === "retired")) {
+      const isRetired = agent.status === "retired";
       spans.push({
         stage: "identity_and_tenant",
         status: "blocked",
         durationMs: roundMs(performance.now() - s1),
-        detail: `agent=${input.agentName} quarantined`,
+        detail: `agent=${input.agentName} ${agent.status}`,
       });
       return this.finalize({
         input,
@@ -64,11 +65,41 @@ export class McpGateway {
         spanId,
         agentId: agent.id,
         serverId: server?.id ?? null,
-        decision: "QUARANTINED",
-        riskScore: 95,
+        decision: isRetired ? "DENY" : "QUARANTINED",
+        riskScore: isRetired ? 80 : 95,
         matchedPolicyId: null,
         matchedPolicyName: null,
-        reason: `Agent "${input.agentName}" is quarantined and blocked from invoking MCP tools.`,
+        reason: isRetired
+          ? `Agent "${input.agentName}" is retired and barred from invoking MCP tools.`
+          : `Agent "${input.agentName}" is quarantined and blocked from invoking MCP tools.`,
+        dlpFindings: [],
+        redactedArgs: scanAndRedact(input.arguments).redacted,
+        redactedResult: null,
+        spans,
+        totalMs: roundMs(performance.now() - startMs),
+        estimatedCostUsd: 0,
+        approval: null,
+      });
+    }
+
+    if (server && server.status === "paused") {
+      spans.push({
+        stage: "identity_and_tenant",
+        status: "blocked",
+        durationMs: roundMs(performance.now() - s1),
+        detail: `server=${input.serverName} paused`,
+      });
+      return this.finalize({
+        input,
+        traceId,
+        spanId,
+        agentId: agent?.id ?? null,
+        serverId: server.id,
+        decision: "DENY",
+        riskScore: 40,
+        matchedPolicyId: null,
+        matchedPolicyName: null,
+        reason: `MCP server "${input.serverName}" is paused by administrator.`,
         dlpFindings: [],
         redactedArgs: scanAndRedact(input.arguments).redacted,
         redactedResult: null,

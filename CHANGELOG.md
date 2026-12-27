@@ -2,6 +2,18 @@
 
 All notable changes to AgentGate are documented in this file following Keep a Changelog and Semantic Versioning.
 
+## [1.2.0] - 2026-12-28
+
+### Added
+- **Full CRUD & UI/API parity:**
+  - `PATCH /api/v1/servers/:id` (pause/activate/degrade MCP servers) — paused servers and retired agents are now actively blocked in Stage 1 of `McpGateway`.
+  - `DELETE /api/v1/webhooks/:id` to remove webhook endpoints cleanly.
+  - **Registry UI:** Register AI Agent form, Register MCP Server form (`http`/`sandbox`/`stdio`), and Pause/Activate server controls.
+  - **Webhooks UI:** Add Webhook Endpoint form with event selector chips, one-time signing secret preview, and delete action.
+  - **Team & RBAC UI:** Add Member form, inline role/status controls (honoring `409 LAST_OWNER_PROTECTED`), complete permission matrix (all scopes), expanded API key role options, and Revoke API key button.
+  - **Audit UI:** Export JSON button alongside formula-safe Export CSV.
+- Integration tests covering server pause enforcement, webhook deletion, and API key revocation.
+
 ## [1.1.1] - 2026-12-28
 
 ### Fixed

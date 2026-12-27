@@ -57,6 +57,9 @@ export function buildOpenApiSpec(): Record<string, unknown> {
         get: { summary: "List registered MCP servers" },
         post: { summary: "Register MCP server and tools" },
       },
+      "/api/v1/servers/{id}": {
+        patch: { summary: "Update MCP server status (active, paused, degraded)" },
+      },
       "/api/v1/servers/{id}/proxy-call": {
         post: {
           summary:
@@ -80,6 +83,9 @@ export function buildOpenApiSpec(): Record<string, unknown> {
       "/api/v1/webhooks": {
         get: { summary: "List webhook endpoints" },
         post: { summary: "Create HMAC-signed webhook endpoint" },
+      },
+      "/api/v1/webhooks/{id}": {
+        delete: { summary: "Delete webhook endpoint" },
       },
       "/api/v1/webhooks/deliveries": { get: { summary: "List webhook delivery history and DLQ" } },
       "/api/v1/webhooks/deliveries/{id}/replay": {
