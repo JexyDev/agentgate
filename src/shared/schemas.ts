@@ -142,3 +142,10 @@ export const jsonRpcRequestSchema = z.object({
   method: z.string().min(1).max(120),
   params: z.record(z.string(), z.unknown()).optional(),
 });
+
+export const proxyCallSchema = z.object({
+  toolName: z.string().min(1).max(100),
+  arguments: z.record(z.string(), z.unknown()).default({}),
+  vaultSecretId: z.string().uuid().optional(),
+  agentName: z.string().min(1).max(80).default("proxy-client"),
+});
