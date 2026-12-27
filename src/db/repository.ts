@@ -864,6 +864,13 @@ export class AgentGateRepository {
     return row ? this.mapWebhookEndpoint(row) : null;
   }
 
+  deleteWebhookEndpoint(tenantId: string, id: string): boolean {
+    const res = this.db
+      .prepare("DELETE FROM webhook_endpoints WHERE tenant_id = ? AND id = ?")
+      .run(tenantId, id);
+    return Number(res.changes) > 0;
+  }
+
   createWebhookEndpoint(input: {
     tenantId: string;
     name: string;

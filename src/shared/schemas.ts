@@ -143,6 +143,10 @@ export const jsonRpcRequestSchema = z.object({
   params: z.record(z.string(), z.unknown()).optional(),
 });
 
+export const updateServerStatusSchema = z.object({
+  status: z.enum(["active", "paused", "degraded"]),
+});
+
 export const proxyCallSchema = z.object({
   toolName: z.string().min(1).max(100),
   arguments: z.record(z.string(), z.unknown()).default({}),

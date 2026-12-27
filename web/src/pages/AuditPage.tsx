@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Download, ShieldCheck, ShieldAlert } from "lucide-react";
-import { apiFetch, downloadAuditCsv } from "../lib/api.js";
+import { apiFetch, downloadAuditExport } from "../lib/api.js";
 import { formatRelativeTime, formatShortHash } from "../lib/format.js";
 import { ErrorBanner, LoadingState, PageHeader } from "../components/Ui.js";
 
@@ -61,12 +61,12 @@ export function AuditPage() {
     }
   }
 
-  async function exportCsv() {
+  async function exportFile(format: "csv" | "json") {
     setError(null);
     try {
-      await downloadAuditCsv();
+      await downloadAuditExport(format);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "CSV export failed.");
+      setError(err instanceof Error ? err.message : `${format.toUpperCase()} export failed.`);
     }
   }
 
@@ -86,10 +86,17 @@ export function AuditPage() {
             </button>
             <button
               type="button"
-              onClick={() => void exportCsv()}
+              onClick={() => void exportFile("csv")}
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
             >
               <Download className="h-3.5 w-3.5" /> Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => void exportFile("json")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+            >
+              <Download className="h-3.5 w-3.5" /> Export JSON
             </button>
           </>
         }
