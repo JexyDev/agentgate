@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-agentgate}
+      POSTGRES_USER: ${POSTGRES_USER:-agentgate}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agentgate_dev_only}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./migrations/postgres/001_initial_schema.sql:/docker-entrypoint-initdb.d/001_initial_schema.sql:ro
+      - ./migrations/postgres/002_rls_and_indexes.sql:/docker-entrypoint-initdb.d/002_rls_and_indexes.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agentgate} -d ${POSTGRES_DB:-agentgate}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  agentgate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3400
+      AGENTGATE_DB_PATH: /data/agentgate.db
+      DATABASE_URL: postgres://${POSTGRES_USER:-agentgate}:${POSTGRES_PASSWORD:-agentgate_dev_only}@postgres:5432/${POSTGRES_DB:-agentgate}
+      AGENTGATE_SESSION_SECRET: ${AGENTGATE_SESSION_SECRET:-replace_with_32_plus_random_bytes_in_env}
+      AGENTGATE_VAULT_KEY: ${AGENTGATE_VAULT_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      AGENTGATE_SEED_DEMO: ${AGENTGATE_SEED_DEMO:-false}
+    ports:
+      - "127.0.0.1:3400:3400"
+    volumes:
+      - agentgate_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pgdata:
+  agentgate_data:
