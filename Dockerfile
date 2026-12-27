@@ -30,7 +30,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=builder --chown=agentgate:agentgate /app/dist/src ./dist/src
 COPY --from=builder --chown=agentgate:agentgate /app/dist-web ./dist-web
-COPY --from=builder --chown=agentgate:agentgate /app/migrations ./migrations
+COPY --chown=agentgate:agentgate migrations ./migrations
 
 USER agentgate
 EXPOSE 3400

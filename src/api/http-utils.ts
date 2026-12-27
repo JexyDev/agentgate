@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { z } from "zod";
+import { z } from "zod";
 
 export class HttpError extends Error {
   constructor(
@@ -98,14 +98,14 @@ export async function readJsonBody(req: IncomingMessage, maxBytes = 1024 * 1024)
   }
 }
 
-export function parseWithSchema<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, input: unknown): T {
+export function parseWithSchema<T>(schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input);
   if (!result.success) {
     throw new HttpError(
       400,
       "VALIDATION_ERROR",
       "Request validation failed.",
-      result.error.flatten(),
+      z.flattenError(result.error),
     );
   }
   return result.data;

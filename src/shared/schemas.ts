@@ -46,7 +46,7 @@ export const createServerSchema = z.object({
         riskLevel: z.enum(["low", "medium", "high", "critical"]).default("low"),
         baseRiskScore: z.number().int().min(0).max(100).default(15),
         estimatedCostUsd: z.number().min(0).max(10).default(0.002),
-        inputSchema: z.record(z.unknown()).default({ type: "object" }),
+        inputSchema: z.record(z.string(), z.unknown()).default({ type: "object" }),
       }),
     )
     .default([]),
@@ -132,7 +132,7 @@ export const simulateInvocationSchema = z.object({
   agentName: z.string().min(1).max(80),
   serverName: z.string().min(1).max(80),
   toolName: z.string().min(1).max(100),
-  arguments: z.record(z.unknown()).default({}),
+  arguments: z.record(z.string(), z.unknown()).default({}),
   dryRun: z.boolean().default(false),
 });
 
@@ -140,5 +140,5 @@ export const jsonRpcRequestSchema = z.object({
   jsonrpc: z.literal("2.0"),
   id: z.union([z.string(), z.number(), z.null()]).optional(),
   method: z.string().min(1).max(120),
-  params: z.record(z.unknown()).optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
 });

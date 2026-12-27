@@ -6,7 +6,7 @@
   - **Runtime:** Node.js `>=22.13.0` (ESM, strict TypeScript 5.8)
   - **Database:** Built-in `node:sqlite` (WAL + foreign keys) for zero-setup local dev & CI; PostgreSQL 16 + Row-Level Security (RLS) migrations in `migrations/postgres/` for production deployment
   - **Frontend:** React 19, Vite 6, Tailwind CSS 4, Lucide Icons, zero bloated chart libraries (crisp accessible SVG charts)
-  - **Validation:** Zod 3.25 on every API, config, and MCP JSON-RPC boundary
+  - **Validation:** Zod 4.6 on every API, config, and MCP JSON-RPC boundary
   - **Testing:** `node:test` + `node:assert/strict` (unit, gateway pipeline, RBAC/tenant isolation, HTTP integration)
   - **CI/CD:** GitHub Actions (`.github/workflows/ci.yml` and `.github/workflows/docker.yml`)
 - **Roles (Fail-Closed RBAC):**
