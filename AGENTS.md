@@ -1,7 +1,7 @@
 # AGENTS.md — Repository Engineering Rules
 
 ## Tech Stack
-- Backend & Gateway: Node.js 22+ ESM, TypeScript 5.8 strict mode, `node:http`, `node:sqlite`, `node:crypto`, Zod 3.25
+- Backend & Gateway: Node.js 22+ ESM, TypeScript 5.8 strict mode, `node:http`, `node:sqlite`, `node:crypto`, Zod 4.6
 - Web Control Plane: React 19, TypeScript 5.8, Vite 6, Tailwind CSS 4, `lucide-react`
 - Production Schema: PostgreSQL 16 with Row-Level Security (`migrations/postgres/`)
 
