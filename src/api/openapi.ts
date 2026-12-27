@@ -55,6 +55,12 @@ export function buildOpenApiSpec(): Record<string, unknown> {
         get: { summary: "List registered MCP servers" },
         post: { summary: "Register MCP server and tools" },
       },
+      "/api/v1/servers/{id}/proxy-call": {
+        post: {
+          summary:
+            "Forward policy-checked JSON-RPC tools/call to HTTP MCP server with optional Vault Bearer injection",
+        },
+      },
       "/api/v1/agents": {
         get: { summary: "List AI agents" },
         post: { summary: "Register AI agent" },

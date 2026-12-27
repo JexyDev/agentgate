@@ -17,7 +17,9 @@ import { canReplayDelivery, dispatchSignedWebhook } from "../core/webhooks.js";
 import type { AgentGateRepository } from "../db/repository.js";
 import { DEMO_PASSWORD, DEMO_USERS } from "../db/seed.js";
 import type { McpGateway } from "../mcp/gateway.js";
+import { forwardToHttpMcpServer } from "../mcp/http-proxy.js";
 import { executeSandboxTool } from "../mcp/upstream-registry.js";
+import { scanAndRedact } from "../core/dlp.js";
 import { ALL_ROLES, getRoleMatrix } from "../shared/rbac.js";
 import {
   approvalDecisionSchema,
@@ -30,6 +32,7 @@ import {
   createWebhookSchema,
   jsonRpcRequestSchema,
   loginSchema,
+  proxyCallSchema,
   rotateVaultSecretSchema,
   simulateInvocationSchema,
   updateMemberSchema,
@@ -465,6 +468,75 @@ export function createRequestHandler(deps: RouterDeps) {
             summary: `Registered MCP server "${server.name}" (${server.tools.length} tool(s))`,
           });
           sendJson(res, 201, { server });
+          return;
+        }
+
+        const proxyMatch = /^\/api\/v1\/servers\/([^/]+)\/proxy-call$/.exec(pathname);
+        if (method === "POST" && proxyMatch?.[1]) {
+          requirePermission(auth, "mcp:invoke");
+          const serverId = decodeURIComponent(proxyMatch[1]);
+          const server = deps.repo.getServerById(auth.tenantId, serverId);
+          if (!server) throw new HttpError(404, "NOT_FOUND", "MCP server not found.");
+          if (server.transport !== "http") {
+            throw new HttpError(
+              400,
+              "UNSUPPORTED_TRANSPORT",
+              "proxy-call requires an HTTP transport MCP server.",
+            );
+          }
+          const body = parseWithSchema(proxyCallSchema, await readJsonBody(req));
+          const gate = deps.gateway.invoke({
+            tenantId: auth.tenantId,
+            agentName: body.agentName,
+            serverName: server.name,
+            toolName: body.toolName,
+            arguments: body.arguments,
+            actorEmail: auth.actorEmail,
+            actorRole: auth.role,
+            dryRun: true,
+          });
+          if (gate.decision !== "ALLOW" && gate.decision !== "REDACT") {
+            sendJson(res, 403, {
+              error: {
+                code: `POLICY_${gate.decision}`,
+                message: gate.trace.reason,
+              },
+              decision: gate.decision,
+              riskScore: gate.trace.riskScore,
+            });
+            return;
+          }
+          const vaultSecret = body.vaultSecretId
+            ? deps.repo.getVaultSecretById(auth.tenantId, body.vaultSecretId)
+            : null;
+          if (body.vaultSecretId && !vaultSecret) {
+            throw new HttpError(404, "NOT_FOUND", "Referenced vault secret not found.");
+          }
+          const upstream = await forwardToHttpMcpServer({
+            endpoint: server.endpoint,
+            toolName: body.toolName,
+            args: gate.trace.redactedArgs,
+            vaultSecret,
+            vaultKey,
+            allowPrivate: deps.webhookAllowPrivate ?? false,
+            fetchImpl: deps.webhookFetchImpl,
+          });
+          const redactedUpstream = scanAndRedact(upstream.result).redacted;
+          deps.repo.appendAudit({
+            tenantId: auth.tenantId,
+            actorEmail: auth.actorEmail,
+            actorRole: auth.role,
+            action: "mcp.http_proxy_call",
+            resourceType: "mcp_server",
+            resourceId: server.id,
+            summary: `Proxied ${server.name}.${body.toolName} (ok=${upstream.ok}, secret=${upstream.injectedSecretName ?? "none"})`,
+          });
+          sendJson(res, upstream.ok ? 200 : 502, {
+            decision: gate.decision,
+            upstream: redactedUpstream,
+            attempts: upstream.attempts,
+            statusCode: upstream.statusCode,
+          });
           return;
         }
 

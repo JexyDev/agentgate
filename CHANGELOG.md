@@ -2,6 +2,14 @@
 
 All notable changes to AgentGate are documented in this file following Keep a Changelog and Semantic Versioning.
 
+## [1.1.0] - 2026-12-27
+
+### Added
+- Remote HTTP MCP upstream proxy (`src/mcp/http-proxy.ts`) with SSRF defense, timeout/bounded retry backoff, and in-memory AES-256-GCM Vault secret header injection (`Authorization: Bearer <secret>`).
+- PostgreSQL 16 + `FORCE ROW LEVEL SECURITY` transaction helper (`src/db/postgres-adapter.ts`) binding `app.current_tenant_id` per transaction via `set_config(..., true)`.
+- `POST /api/v1/servers/:id/proxy-call` REST endpoint for policy-checked remote MCP calls with DLP scanning and audit logging.
+- Unit & integration tests (`tests/upstream-proxy.test.ts`) verifying live HTTP upstream header injection, transient HTTP 503 retry recovery, SSRF blocking, and RLS transaction commit/rollback behavior.
+
 ## [1.0.0] - 2026-12-27
 
 ### Added
