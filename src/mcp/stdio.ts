@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import crypto from "node:crypto";
 import readline from "node:readline";
 import { TokenBucketRateLimiter } from "../core/rate-limiter.js";
 import { openDatabase } from "../db/database.js";
@@ -7,10 +8,15 @@ import { seedTenantData } from "../db/seed.js";
 import { jsonRpcRequestSchema } from "../shared/schemas.js";
 import { McpGateway } from "./gateway.js";
 
+const isProd = process.env.NODE_ENV === "production";
 const dbPath = process.env.AGENTGATE_DB_PATH ?? "./data/agentgate.db";
 const vaultKey =
   process.env.AGENTGATE_VAULT_KEY ??
-  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  (isProd
+    ? (() => {
+        throw new Error("AGENTGATE_VAULT_KEY is required in production.");
+      })()
+    : crypto.randomBytes(32).toString("hex"));
 
 const db = openDatabase(dbPath);
 const repo = new AgentGateRepository(db);

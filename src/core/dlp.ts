@@ -69,6 +69,7 @@ const DLP_RULES: readonly DlpRule[] = [
     kind: "indonesia_nik",
     severity: "high",
     regex: /\b(?:1[1-9]|21|3[1-6]|5[1-3]|6[1-5]|7[1-6]|8[1-2]|9[1-4])\d{14}\b/g,
+    validator: isPlausibleIndonesiaNik,
   },
   {
     kind: "email_pii",
@@ -76,6 +77,14 @@ const DLP_RULES: readonly DlpRule[] = [
     regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
   },
 ];
+
+function isPlausibleIndonesiaNik(raw: string): boolean {
+  if (!/^\d{16}$/.test(raw)) return false;
+  const dayRaw = Number(raw.slice(6, 8));
+  const month = Number(raw.slice(8, 10));
+  const day = dayRaw > 40 ? dayRaw - 40 : dayRaw;
+  return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+}
 
 function previewMatch(raw: string): string {
   if (raw.length <= 6) return "***";

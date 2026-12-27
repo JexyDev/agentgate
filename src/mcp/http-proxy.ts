@@ -70,8 +70,10 @@ export async function forwardToHttpMcpServer(
 
   let lastError = "Unknown upstream failure";
   let lastStatus: number | null = null;
+  let attemptsMade = 0;
 
   for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
+    attemptsMade = attempt;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -85,12 +87,22 @@ export async function forwardToHttpMcpServer(
       lastStatus = res.status;
 
       if (res.ok) {
-        const parsed = (await res.json()) as Record<string, unknown>;
+        const rawText = await res.text();
+        let parsed: unknown;
+        if (!rawText.trim()) {
+          parsed = {};
+        } else {
+          try {
+            parsed = JSON.parse(rawText) as unknown;
+          } catch {
+            parsed = { rawBody: rawText.slice(0, 4096) };
+          }
+        }
         return {
           ok: true,
           statusCode: res.status,
           injectedSecretName,
-          attempts: attempt,
+          attempts: attemptsMade,
           result: {
             mode: "http_proxy",
             statusCode: res.status,
@@ -120,7 +132,7 @@ export async function forwardToHttpMcpServer(
     ok: false,
     statusCode: lastStatus,
     injectedSecretName,
-    attempts: maxRetries,
+    attempts: attemptsMade,
     result: {
       mode: "http_proxy",
       error: lastError,

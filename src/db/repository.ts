@@ -698,7 +698,11 @@ export class AgentGateRepository {
       params.push(like, like, like, like);
     }
 
-    const limit = Math.min(200, Math.max(1, filters.limit ?? 50));
+    const rawLimit =
+      typeof filters.limit === "number" && Number.isFinite(filters.limit)
+        ? Math.floor(filters.limit)
+        : 50;
+    const limit = Math.min(200, Math.max(1, rawLimit));
     params.push(limit);
 
     const rows = this.db
@@ -933,11 +937,12 @@ export class AgentGateRepository {
   }
 
   listWebhookDeliveries(tenantId: string, limit = 50): WebhookDeliveryRecord[] {
+    const safeLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.floor(limit))) : 50;
     const rows = this.db
       .prepare(
         "SELECT * FROM webhook_deliveries WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?",
       )
-      .all(tenantId, Math.min(200, Math.max(1, limit))) as Record<string, unknown>[];
+      .all(tenantId, safeLimit) as Record<string, unknown>[];
     return rows.map((r) => this.mapWebhookDelivery(r));
   }
 
@@ -1068,9 +1073,10 @@ export class AgentGateRepository {
   }
 
   listAuditLogs(tenantId: string, limit = 100): AuditLogRecord[] {
+    const safeLimit = Number.isFinite(limit) ? Math.min(500, Math.max(1, Math.floor(limit))) : 100;
     const rows = this.db
       .prepare("SELECT * FROM audit_logs WHERE tenant_id = ? ORDER BY seq DESC LIMIT ?")
-      .all(tenantId, Math.min(500, Math.max(1, limit))) as Record<string, unknown>[];
+      .all(tenantId, safeLimit) as Record<string, unknown>[];
     return rows.map((r) => this.mapAudit(r));
   }
 

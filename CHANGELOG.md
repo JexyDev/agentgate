@@ -2,6 +2,18 @@
 
 All notable changes to AgentGate are documented in this file following Keep a Changelog and Semantic Versioning.
 
+## [1.1.1] - 2026-12-28
+
+### Fixed
+- **SSRF defense bypasses (`src/core/webhooks.ts`):** Strip IPv6 brackets and trailing root dots before host checks; block `[::1]`, `[::ffff:...]`, ULA (`fc00::/7`), link-local IPv6 (`fe80::/10`), CGNAT (`100.64.0.0/10`), `0.x.x.x`, `*.local`, and `*.internal`.
+- **SQLite `LIMIT NaN` crash (`src/api/http-utils.ts`, `src/db/repository.ts`, `src/api/router.ts`):** Added `parsePositiveIntParam` and finite integer bounds in repository queries so `?limit=abc` returns HTTP `200` instead of crashing with `datatype mismatch`.
+- **HTTP proxy bugs (`src/mcp/http-proxy.ts`, `src/api/router.ts`):** Report exact `attemptsMade` on early 4xx breaks, handle empty/non-JSON `200` responses cleanly, reject revoked Vault secrets (`409 SECRET_REVOKED`), and enforce live rate limiting + trace logging on `POST /api/v1/servers/:id/proxy-call`.
+- **Policy prototype traversal (`src/core/policy-engine.ts`):** Restrict argument lookups to own properties (`hasOwnProperty`) and block `__proto__`/`constructor`/`prototype`, plus exhaustive `never` switch check.
+- **Static SPA path-prefix guard (`src/api/router.ts`):** Enforce `path.sep` boundary when checking `dist-web/` paths.
+- **Stdio vault key & config validation (`src/mcp/stdio.ts`, `src/server.ts`, `src/api/http-utils.ts`):** Remove hardcoded predictable fallback vault key in stdio mode, validate `PORT` integer bounds (`1–65535`), and log unexpected `500` errors server-side.
+- **Last-owner protection & version sync (`src/api/router.ts`, `src/shared/version.ts`):** Prevent disabling/demoting the last active `owner` (`409 LAST_OWNER_PROTECTED`) and centralize `APP_VERSION` across `/health`, OpenAPI, and MCP `initialize`.
+- **DLP NIK precision (`src/core/dlp.ts`):** Validate plausible Indonesian NIK day/month digits to avoid false positives on unrelated 16-digit IDs.
+
 ## [1.1.0] - 2026-12-27
 
 ### Added

@@ -1,9 +1,11 @@
+import { APP_VERSION } from "../shared/version.js";
+
 export function buildOpenApiSpec(): Record<string, unknown> {
   return {
     openapi: "3.1.0",
     info: {
       title: "AgentGate API",
-      version: "1.0.0",
+      version: APP_VERSION,
       description:
         "Multi-tenant MCP security gateway, declarative policy engine, HITL approval workflow, AES-256-GCM secret vault, and agent observability control plane.",
     },

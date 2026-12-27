@@ -68,9 +68,21 @@ export function sendError(res: ServerResponse, err: unknown): void {
     });
     return;
   }
+  console.error("[agentgate] unhandled server error:", msg);
   sendJson(res, 500, {
     error: { code: "INTERNAL_ERROR", message: "An unexpected server error occurred." },
   });
+}
+
+export function parsePositiveIntParam(raw: string | null, fallback: number, max: number): number {
+  if (raw === null || raw.trim() === "") {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return fallback;
+  }
+  return Math.min(max, parsed);
 }
 
 export async function readJsonBody(req: IncomingMessage, maxBytes = 1024 * 1024): Promise<unknown> {
