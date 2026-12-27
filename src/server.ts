@@ -9,7 +9,11 @@ import { seedTenantData } from "./db/seed.js";
 import { McpGateway } from "./mcp/gateway.js";
 
 const isProd = process.env.NODE_ENV === "production";
-const port = Number(process.env.PORT ?? 3400);
+const rawPort = process.env.PORT ?? "3400";
+const port = Number(rawPort);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error(`Invalid PORT value "${rawPort}". Expected integer between 1 and 65535.`);
+}
 const host = process.env.HOST ?? "127.0.0.1";
 const dbPath = process.env.AGENTGATE_DB_PATH ?? "./data/agentgate.db";
 const seedDemo = process.env.AGENTGATE_SEED_DEMO

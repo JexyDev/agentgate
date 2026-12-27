@@ -21,6 +21,7 @@ import { forwardToHttpMcpServer } from "../mcp/http-proxy.js";
 import { executeSandboxTool } from "../mcp/upstream-registry.js";
 import { scanAndRedact } from "../core/dlp.js";
 import { ALL_ROLES, getRoleMatrix } from "../shared/rbac.js";
+import { APP_VERSION } from "../shared/version.js";
 import {
   approvalDecisionSchema,
   createAgentSchema,
@@ -42,6 +43,7 @@ import { authenticateRequest, requirePermission } from "./auth-middleware.js";
 import {
   HttpError,
   applySecurityHeaders,
+  parsePositiveIntParam,
   parseWithSchema,
   readJsonBody,
   sendError,
@@ -122,7 +124,7 @@ export function createRequestHandler(deps: RouterDeps) {
     try {
       // --- Health, Readiness, Metrics, OpenAPI ---
       if (method === "GET" && pathname === "/health") {
-        sendJson(res, 200, { status: "ok", service: "agentgate", version: "1.0.0" });
+        sendJson(res, 200, { status: "ok", service: "agentgate", version: APP_VERSION });
         return;
       }
 
@@ -244,13 +246,17 @@ export function createRequestHandler(deps: RouterDeps) {
         if (method === "GET" && pathname === "/api/v1/traces") {
           requirePermission(auth, "traces:read");
           const minRiskParam = url.searchParams.get("minRisk");
+          const parsedMinRisk =
+            minRiskParam !== null && minRiskParam.trim() !== "" ? Number(minRiskParam) : undefined;
           const traces = deps.repo.listTraces(auth.tenantId, {
             decision: url.searchParams.get("decision") ?? undefined,
             agentName: url.searchParams.get("agent") ?? undefined,
             search: url.searchParams.get("search") ?? undefined,
             minRisk:
-              minRiskParam !== null && minRiskParam !== "" ? Number(minRiskParam) : undefined,
-            limit: Number(url.searchParams.get("limit") ?? 100),
+              parsedMinRisk !== undefined && Number.isFinite(parsedMinRisk)
+                ? parsedMinRisk
+                : undefined,
+            limit: parsePositiveIntParam(url.searchParams.get("limit"), 100, 200),
           });
           sendJson(res, 200, { traces });
           return;
@@ -485,6 +491,19 @@ export function createRequestHandler(deps: RouterDeps) {
             );
           }
           const body = parseWithSchema(proxyCallSchema, await readJsonBody(req));
+          const vaultSecret = body.vaultSecretId
+            ? deps.repo.getVaultSecretById(auth.tenantId, body.vaultSecretId)
+            : null;
+          if (body.vaultSecretId && !vaultSecret) {
+            throw new HttpError(404, "NOT_FOUND", "Referenced vault secret not found.");
+          }
+          if (vaultSecret && vaultSecret.status !== "active") {
+            throw new HttpError(
+              409,
+              "SECRET_REVOKED",
+              `Vault secret "${vaultSecret.name}" is revoked and cannot be injected.`,
+            );
+          }
           const gate = deps.gateway.invoke({
             tenantId: auth.tenantId,
             agentName: body.agentName,
@@ -493,24 +512,19 @@ export function createRequestHandler(deps: RouterDeps) {
             arguments: body.arguments,
             actorEmail: auth.actorEmail,
             actorRole: auth.role,
-            dryRun: true,
+            dryRun: false,
           });
           if (gate.decision !== "ALLOW" && gate.decision !== "REDACT") {
-            sendJson(res, 403, {
+            sendJson(res, gate.decision === "RATE_LIMITED" ? 429 : 403, {
               error: {
                 code: `POLICY_${gate.decision}`,
                 message: gate.trace.reason,
               },
               decision: gate.decision,
               riskScore: gate.trace.riskScore,
+              traceId: gate.trace.traceId,
             });
             return;
-          }
-          const vaultSecret = body.vaultSecretId
-            ? deps.repo.getVaultSecretById(auth.tenantId, body.vaultSecretId)
-            : null;
-          if (body.vaultSecretId && !vaultSecret) {
-            throw new HttpError(404, "NOT_FOUND", "Referenced vault secret not found.");
           }
           const upstream = await forwardToHttpMcpServer({
             endpoint: server.endpoint,
@@ -765,7 +779,7 @@ export function createRequestHandler(deps: RouterDeps) {
           sendJson(res, 200, {
             entries: deps.repo.listAuditLogs(
               auth.tenantId,
-              Number(url.searchParams.get("limit") ?? 100),
+              parsePositiveIntParam(url.searchParams.get("limit"), 100, 500),
             ),
             verification: deps.repo.verifyTenantAuditChain(auth.tenantId),
           });
@@ -856,6 +870,24 @@ export function createRequestHandler(deps: RouterDeps) {
           requirePermission(auth, "members:write");
           const id = decodeURIComponent(memberMatch[1]);
           const body = parseWithSchema(updateMemberSchema, await readJsonBody(req));
+          const current = deps.repo.getUserById(auth.tenantId, id);
+          if (!current) throw new HttpError(404, "NOT_FOUND", "Member not found.");
+          const isDemotingOrDisablingOwner =
+            current.role === "owner" &&
+            current.status === "active" &&
+            ((body.role !== undefined && body.role !== "owner") || body.status === "disabled");
+          if (isDemotingOrDisablingOwner) {
+            const activeOwners = deps.repo
+              .listMembers(auth.tenantId)
+              .filter((m) => m.role === "owner" && m.status === "active");
+            if (activeOwners.length <= 1) {
+              throw new HttpError(
+                409,
+                "LAST_OWNER_PROTECTED",
+                "Cannot demote or disable the last active workspace owner.",
+              );
+            }
+          }
           const member = deps.repo.updateMember(auth.tenantId, id, body);
           if (!member) throw new HttpError(404, "NOT_FOUND", "Member not found.");
           deps.repo.appendAudit({
@@ -936,7 +968,7 @@ export function createRequestHandler(deps: RouterDeps) {
         const resolvedRoot = path.resolve(deps.staticDir);
         const safeRel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
         const candidate = path.resolve(resolvedRoot, safeRel);
-        if (!candidate.startsWith(resolvedRoot)) {
+        if (candidate !== resolvedRoot && !candidate.startsWith(`${resolvedRoot}${path.sep}`)) {
           throw new HttpError(403, "FORBIDDEN", "Invalid path.");
         }
         const filePath =

@@ -13,6 +13,54 @@ export interface DispatchOutcome {
 
 const MAX_ATTEMPTS = 3;
 
+function isPrivateOrLoopbackHost(rawHost: string): boolean {
+  // Normalize IPv6 brackets and trailing DNS root dot.
+  const host = rawHost
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host === "::1" ||
+    host === "::" ||
+    host === "0.0.0.0" ||
+    host === "169.254.169.254"
+  ) {
+    return true;
+  }
+
+  // IPv6 private/link-local/mapped ranges (::ffff:..., fc00::/7, fe80::/10)
+  if (host.includes(":")) {
+    if (
+      host.startsWith("fc") ||
+      host.startsWith("fd") ||
+      host.startsWith("fe8") ||
+      host.startsWith("fe9") ||
+      host.startsWith("fea") ||
+      host.startsWith("feb") ||
+      host.startsWith("::ffff:")
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  // IPv4 private, loopback, link-local, CGNAT (100.64.0.0/10), and unspecified ranges.
+  return (
+    host.startsWith("0.") ||
+    host.startsWith("10.") ||
+    host.startsWith("127.") ||
+    host.startsWith("169.254.") ||
+    host.startsWith("192.168.") ||
+    /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+  );
+}
+
 export function isAllowedWebhookUrl(rawUrl: string, allowPrivate = false): boolean {
   try {
     const parsed = new URL(rawUrl);
@@ -22,21 +70,7 @@ export function isAllowedWebhookUrl(rawUrl: string, allowPrivate = false): boole
     if (allowPrivate) {
       return true;
     }
-    const host = parsed.hostname.toLowerCase();
-    // Basic SSRF defense for production webhook delivery.
-    if (
-      host === "localhost" ||
-      host === "127.0.0.1" ||
-      host === "::1" ||
-      host === "0.0.0.0" ||
-      host === "169.254.169.254" ||
-      host.startsWith("10.") ||
-      host.startsWith("192.168.") ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-    ) {
-      return false;
-    }
-    return true;
+    return !isPrivateOrLoopbackHost(parsed.hostname);
   } catch {
     return false;
   }

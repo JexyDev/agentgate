@@ -38,7 +38,14 @@ function getNestedValue(obj: Record<string, unknown>, fieldPath: string): unknow
   const segments = fieldPath.split(".");
   let current: unknown = obj;
   for (const segment of segments) {
-    if (current === null || typeof current !== "object" || !(segment in current)) {
+    if (
+      segment === "__proto__" ||
+      segment === "constructor" ||
+      segment === "prototype" ||
+      current === null ||
+      typeof current !== "object" ||
+      !Object.prototype.hasOwnProperty.call(current, segment)
+    ) {
       return undefined;
     }
     current = (current as Record<string, unknown>)[segment];
@@ -67,8 +74,10 @@ function matchesArgPattern(args: Record<string, unknown>, pattern: ArgPattern): 
         return false;
       }
     }
-    default:
-      return false;
+    default: {
+      const _exhaustive: never = pattern.operator;
+      throw new Error(`Unhandled argument pattern operator: ${String(_exhaustive)}`);
+    }
   }
 }
 

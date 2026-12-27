@@ -4,6 +4,7 @@ import { computeDynamicRiskScore, evaluatePolicies } from "../core/policy-engine
 import { TokenBucketRateLimiter } from "../core/rate-limiter.js";
 import type { AgentGateRepository } from "../db/repository.js";
 import { MCP_APP_MIME, MCP_APP_URI, buildMcpAppHtml } from "./mcp-app.js";
+import { APP_VERSION } from "../shared/version.js";
 import { executeSandboxTool } from "./upstream-registry.js";
 import type {
   ApprovalRecord,
@@ -271,7 +272,7 @@ export class McpGateway {
           id,
           result: {
             protocolVersion: "2025-03-26",
-            serverInfo: { name: "agentgate-mcp", version: "1.0.0" },
+            serverInfo: { name: "agentgate-mcp", version: APP_VERSION },
             capabilities: {
               tools: { listChanged: false },
               resources: { subscribe: false, listChanged: false },
