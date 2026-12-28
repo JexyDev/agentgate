@@ -74,9 +74,9 @@ npm run verify
 
 Measured locally on Node.js `v22` (December 28, 2026, `v1.4.0`):
 
-- `npm test`: **26/26 passed across 11 suites** (unit, DLP incl. Shannon entropy, policy cache, hash-chain, state machine, rate limiter, HTTP upstream proxy & SSRF guards, PostgreSQL 16 RLS helper, v1.1.1 bug-hunt regressions, v1.2.0 parity, and v1.4.0 idempotency/entropy/cache tests).
-- `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run build:web`: **0 errors** (`vite build` in `2.89s`).
-- `scripts/verify-all.sh` benchmark smoke (`100` iterations, in-memory `node:sqlite`, `dryRun`): **2,777 invocations/sec**, **p50 0.241 ms**, **p95 0.751 ms**, **p99 4.263 ms** (`n=500`: **2,242 invocations/sec**, **p50 0.367 ms**, **p95 0.607 ms**, **p99 2.627 ms**) _(does not measure production network or database RTT)_.
+- `npm test`: **27/27 passed across 11 suites** (unit, DLP incl. Shannon entropy & URL query-string redaction, isolated policy cache, hash-chain, state machine, rate limiter, HTTP upstream proxy & SSRF guards, PostgreSQL 16 RLS helper, v1.1.1 bug-hunt regressions, v1.2.0 parity, and v1.4.0 idempotency/entropy/cache tests).
+- `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run build:web`: **0 errors** (`vite build` in `3.40s`).
+- `scripts/verify-all.sh` benchmark smoke (`100` iterations, in-memory `node:sqlite`, `dryRun`): **2,270 invocations/sec**, **p50 0.291 ms**, **p95 0.872 ms**, **p99 5.178 ms** (`n=500`: **2,242 invocations/sec**, **p50 0.367 ms**, **p95 0.607 ms**, **p99 2.627 ms**) _(does not measure production network or database RTT)_.
 
 ## Documentation
 

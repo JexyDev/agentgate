@@ -13,6 +13,11 @@ All notable changes to AgentGate are documented in this file following Keep a Ch
 - **Persistent `Idempotency-Key` support:** Added `idempotency_keys` table (SQLite + PostgreSQL 16 RLS migration `004_idempotency_keys.sql`) protecting `POST /api/v1/policies` and `POST /api/v1/approvals/:id/approve|reject`.
 - **Registry HTTP Proxy Test UI:** Interactive panel on `http` MCP servers to send policy-checked proxy calls with optional active Vault secret injection.
 
+### Fixed
+- **Policy cache immutability (`src/db/repos/governance-repo.ts`):** Deep-clone `argPatterns` arrays returned from the per-tenant cache so callers cannot mutate cached rules.
+- **URL query/fragment DLP inspection (`src/core/dlp.ts`):** Narrowed URL skip rule to URL paths (`[^\s?#]*`) so unknown high-entropy secrets inside query parameters or fragments are still redacted.
+- **OpenAPI `Idempotency-Key` docs (`src/api/openapi.ts`):** Added reusable `IdempotencyKey` header parameter documentation on `POST /api/v1/policies` and `POST /api/v1/approvals/{id}/approve|reject`.
+
 ## [1.2.0] - 2026-12-28
 
 ### Added

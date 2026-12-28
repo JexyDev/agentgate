@@ -26,6 +26,51 @@ describe("v1.4.0 production hardening & performance features", () => {
       url: "https://github.com/JexyDev/agentgate/blob/main/docs/SAD.md",
     });
     assert.equal(benign.findings.length, 0);
+
+    const urlQueryLeak = scanAndRedact({
+      webhook: `https://example.com/callback?token=${unknownSecret}`,
+    });
+    assert.equal(
+      urlQueryLeak.findings.some((f) => f.kind === "high_entropy_secret"),
+      true,
+    );
+    assert.equal(JSON.stringify(urlQueryLeak.redacted).includes(unknownSecret), false);
+  });
+
+  it("returns isolated argPatterns clones from policy cache", () => {
+    const db = openDatabase(":memory:");
+    const repo = new AgentGateRepository(db);
+    const { tenantId } = seedTenantData(
+      repo,
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      { includeDemoUsers: false },
+    );
+    try {
+      const created = repo.createPolicy({
+        tenantId,
+        name: "Immutability test rule",
+        description: "",
+        priority: 10,
+        enabled: true,
+        action: "DENY",
+        matchServerGlob: "*",
+        matchToolGlob: "immutability_test",
+        matchRole: null,
+        minRiskScore: 0,
+        argPatterns: [{ field: "target", operator: "contains", value: "prod" }],
+        createdBy: "admin@acme.local",
+      });
+      const firstRead = repo.listPolicies(tenantId).find((p) => p.id === created.id);
+      assert.ok(firstRead?.argPatterns[0]);
+      firstRead.argPatterns[0].value = "MUTATED";
+      firstRead.argPatterns.push({ field: "extra", operator: "equals", value: "bad" });
+
+      const secondRead = repo.listPolicies(tenantId).find((p) => p.id === created.id);
+      assert.equal(secondRead?.argPatterns.length, 1);
+      assert.equal(secondRead?.argPatterns[0]?.value, "prod");
+    } finally {
+      db.close();
+    }
   });
 
   it("invalidates per-tenant policy cache cleanly on create, update, and delete", () => {

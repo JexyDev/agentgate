@@ -217,14 +217,20 @@ export class GovernanceRepository {
   listPolicies(tenantId: string): PolicyRecord[] {
     const cached = this.policyCache.get(tenantId);
     if (cached) {
-      return cached.map((p) => ({ ...p }));
+      return cached.map((p) => ({
+        ...p,
+        argPatterns: p.argPatterns.map((a) => ({ ...a })),
+      }));
     }
     const rows = this.db
       .prepare("SELECT * FROM policies WHERE tenant_id = ? ORDER BY priority ASC, created_at ASC")
       .all(tenantId) as Record<string, unknown>[];
     const mapped = rows.map((r) => mapPolicy(r));
     this.policyCache.set(tenantId, mapped);
-    return mapped.map((p) => ({ ...p }));
+    return mapped.map((p) => ({
+      ...p,
+      argPatterns: p.argPatterns.map((a) => ({ ...a })),
+    }));
   }
 
   getPolicyById(tenantId: string, id: string): PolicyRecord | null {

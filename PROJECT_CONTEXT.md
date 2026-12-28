@@ -8,8 +8,8 @@
   - **Upstream Proxy:** Built-in safe sandbox registry (`src/mcp/upstream-registry.ts`) plus remote HTTP MCP upstream proxy (`src/mcp/http-proxy.ts`) with AES-256-GCM Vault secret injection and SSRF blocking
   - **Frontend:** React 19, Vite 6, Tailwind CSS 4, Lucide Icons, zero bloated chart libraries (crisp accessible SVG charts)
   - **Validation:** Zod 4.6 on every API, config, and MCP JSON-RPC boundary
-  - **Testing:** `node:test` + `node:assert/strict` (`23/23` tests across `10` suites covering unit, DLP, policy, audit chain, upstream proxy, PG16 RLS helper, v1.1.1 security regressions, and HTTP/MCP E2E)
-  - **Current Version:** `v1.2.0` (`src/shared/version.ts`)
+  - **Testing:** `node:test` + `node:assert/strict` (`27/27` tests across `11` suites covering unit, DLP incl. Shannon entropy & URL query redaction, policy cache immutability, audit chain, upstream proxy, PG16 RLS helper, v1.1.1 security regressions, v1.2.0 parity, v1.4.0 idempotency keys, and HTTP/MCP E2E)
+  - **Current Version:** `v1.4.0` (`src/shared/version.ts`)
   - **CI/CD:** GitHub Actions (`.github/workflows/ci.yml` and `.github/workflows/docker.yml`)
 - **Roles (Fail-Closed RBAC):**
   - `owner`, `security_admin`, `developer`, `approver`, `auditor`

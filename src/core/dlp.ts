@@ -153,9 +153,9 @@ function redactString(
   output = output.replace(
     /\b[A-Za-z0-9+/=_-]{32,256}\b/g,
     (token, offset: number, full: string) => {
-      // Skip matches that belong to a URL token (e.g. path segments after `https://...`).
+      // Skip matches inside URL paths, but still inspect query/fragment values that may carry secrets.
       const before = full.slice(Math.max(0, offset - 64), offset);
-      if (/https?:\/\/\S*$/.test(before)) {
+      if (/https?:\/\/[^\s?#]*$/.test(before)) {
         return token;
       }
       if (!isLikelyUnknownSecret(token)) {

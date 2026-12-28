@@ -11,6 +11,16 @@ export function buildOpenApiSpec(): Record<string, unknown> {
     },
     servers: [{ url: "/" }],
     components: {
+      parameters: {
+        IdempotencyKey: {
+          name: "Idempotency-Key",
+          in: "header",
+          required: false,
+          schema: { type: "string", minLength: 4, maxLength: 128 },
+          description:
+            "Optional client-generated key (4-128 chars) enabling persistent idempotent replay.",
+        },
+      },
       securitySchemes: {
         bearerAuth: {
           type: "http",
@@ -40,7 +50,10 @@ export function buildOpenApiSpec(): Record<string, unknown> {
       },
       "/api/v1/policies": {
         get: { summary: "List tenant policies sorted by priority" },
-        post: { summary: "Create declarative policy rule" },
+        post: {
+          summary: "Create declarative policy rule",
+          parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }],
+        },
       },
       "/api/v1/policies/{id}": {
         patch: { summary: "Update or toggle policy rule" },
@@ -48,10 +61,16 @@ export function buildOpenApiSpec(): Record<string, unknown> {
       },
       "/api/v1/approvals": { get: { summary: "List HITL approval queue" } },
       "/api/v1/approvals/{id}/approve": {
-        post: { summary: "Approve pending invocation and execute in sandbox" },
+        post: {
+          summary: "Approve pending invocation and execute in sandbox",
+          parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }],
+        },
       },
       "/api/v1/approvals/{id}/reject": {
-        post: { summary: "Reject pending invocation with mandatory reason" },
+        post: {
+          summary: "Reject pending invocation with mandatory reason",
+          parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }],
+        },
       },
       "/api/v1/servers": {
         get: { summary: "List registered MCP servers" },
