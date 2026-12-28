@@ -75,3 +75,28 @@ jobs:
 
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
+
+  skillguard-scan:
+    name: SkillGuard Static Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run SkillGuard scan
+        uses: JexyDev/skillguard@v1.0.1
+        with:
+          target: .
+          format: sarif
+          fail-on: high
+          exclude: tests
+          output: skillguard.sarif
+
+      - name: Upload SkillGuard SARIF report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: skillguard-sarif
+          path: skillguard.sarif
+          retention-days: 7
