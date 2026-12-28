@@ -1,6 +1,4 @@
-import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { computeAuditHash, GENESIS_HASH, verifyAuditChain } from "../core/audit-chain.js";
 import type {
   AgentRecord,
   AgentStatus,
@@ -9,10 +7,8 @@ import type {
   ApprovalStatus,
   ArgPattern,
   AuditLogRecord,
-  DlpFinding,
   McpServerRecord,
   McpToolDef,
-  PipelineSpan,
   PolicyAction,
   PolicyRecord,
   PublicUser,
@@ -25,80 +21,90 @@ import type {
   UserRecord,
   VaultSecretRecord,
   WebhookDeliveryRecord,
-  WebhookDeliveryStatus,
   WebhookEndpointRecord,
 } from "../shared/types.js";
-import { withTransaction } from "./database.js";
+import { GovernanceRepository } from "./repos/governance-repo.js";
+import { ObservabilityRepository } from "./repos/observability-repo.js";
+import { RegistryRepository } from "./repos/registry-repo.js";
 
-function parseJson<T>(raw: unknown, fallback: T): T {
-  if (typeof raw !== "string") return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
+/**
+ * Cohesive facade over focused domain repositories:
+ * - GovernanceRepository (tenants, users, API keys, cached policies)
+ * - RegistryRepository (MCP servers, agents, encrypted vault secrets)
+ * - ObservabilityRepository (traces, HITL approvals, webhooks, hash-chain audit)
+ */
 export class AgentGateRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  private readonly governance: GovernanceRepository;
+  private readonly registry: RegistryRepository;
+  private readonly observability: ObservabilityRepository;
 
-  // --- Tenants ---
-  getTenantById(tenantId: string): TenantRecord | null {
-    const row = this.db.prepare("SELECT * FROM tenants WHERE id = ?").get(tenantId) as
-      Record<string, unknown> | undefined;
-    return row ? this.mapTenant(row) : null;
+  constructor(private readonly db: DatabaseSync) {
+    this.governance = new GovernanceRepository(db);
+    this.registry = new RegistryRepository(db);
+    this.observability = new ObservabilityRepository(db);
   }
 
-  getTenantBySlug(slug: string): TenantRecord | null {
-    const row = this.db.prepare("SELECT * FROM tenants WHERE slug = ?").get(slug) as
-      Record<string, unknown> | undefined;
-    return row ? this.mapTenant(row) : null;
+  // --- Idempotency Keys ---
+  getIdempotentResponse(
+    tenantId: string,
+    key: string,
+    endpoint: string,
+  ): { statusCode: number; body: Record<string, unknown> } | null {
+    const row = this.db
+      .prepare(
+        "SELECT status_code, response_json FROM idempotency_keys WHERE tenant_id = ? AND idem_key = ? AND endpoint = ?",
+      )
+      .get(tenantId, key, endpoint) as { status_code: number; response_json: string } | undefined;
+    if (!row) return null;
+    try {
+      return {
+        statusCode: Number(row.status_code),
+        body: JSON.parse(row.response_json) as Record<string, unknown>,
+      };
+    } catch {
+      return null;
+    }
   }
 
-  listTenants(): TenantRecord[] {
-    const rows = this.db.prepare("SELECT * FROM tenants ORDER BY created_at ASC").all() as Record<
-      string,
-      unknown
-    >[];
-    return rows.map((r) => this.mapTenant(r));
-  }
-
-  insertTenant(input: Omit<TenantRecord, "createdAt" | "updatedAt">): TenantRecord {
-    const now = new Date().toISOString();
+  saveIdempotentResponse(
+    tenantId: string,
+    key: string,
+    endpoint: string,
+    statusCode: number,
+    body: unknown,
+  ): void {
     this.db
       .prepare(
-        `INSERT INTO tenants (id, slug, name, plan, rate_limit_rpm, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO idempotency_keys (tenant_id, idem_key, endpoint, status_code, response_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .run(input.id, input.slug, input.name, input.plan, input.rateLimitRpm, now, now);
-    return { ...input, createdAt: now, updatedAt: now };
+      .run(tenantId, key, endpoint, statusCode, JSON.stringify(body), new Date().toISOString());
+  }
+
+  // --- Tenants ---
+  getTenantById(id: string): TenantRecord | null {
+    return this.governance.getTenantById(id);
+  }
+  getTenantBySlug(slug: string): TenantRecord | null {
+    return this.governance.getTenantBySlug(slug);
+  }
+  listTenants(): TenantRecord[] {
+    return this.governance.listTenants();
+  }
+  insertTenant(input: Omit<TenantRecord, "createdAt" | "updatedAt">): TenantRecord {
+    return this.governance.insertTenant(input);
   }
 
   // --- Users ---
   findUserByEmail(email: string, tenantId?: string): UserRecord | null {
-    const row = tenantId
-      ? (this.db
-          .prepare("SELECT * FROM users WHERE tenant_id = ? AND lower(email) = lower(?)")
-          .get(tenantId, email) as Record<string, unknown> | undefined)
-      : (this.db.prepare("SELECT * FROM users WHERE lower(email) = lower(?) LIMIT 1").get(email) as
-          Record<string, unknown> | undefined);
-    return row ? this.mapUser(row) : null;
+    return this.governance.findUserByEmail(email, tenantId);
   }
-
   getUserById(tenantId: string, id: string): UserRecord | null {
-    const row = this.db
-      .prepare("SELECT * FROM users WHERE tenant_id = ? AND id = ?")
-      .get(tenantId, id) as Record<string, unknown> | undefined;
-    return row ? this.mapUser(row) : null;
+    return this.governance.getUserById(tenantId, id);
   }
-
   listMembers(tenantId: string): PublicUser[] {
-    const rows = this.db
-      .prepare("SELECT * FROM users WHERE tenant_id = ? ORDER BY created_at ASC")
-      .all(tenantId) as Record<string, unknown>[];
-    return rows.map((r) => this.toPublicUser(this.mapUser(r)));
+    return this.governance.listMembers(tenantId);
   }
-
   createUser(input: {
     id?: string;
     tenantId: string;
@@ -107,53 +113,17 @@ export class AgentGateRepository {
     passwordHash: string;
     role: Role;
   }): PublicUser {
-    const id = input.id ?? crypto.randomUUID();
-    const now = new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO users (id, tenant_id, email, full_name, password_hash, role, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', ?)`,
-      )
-      .run(
-        id,
-        input.tenantId,
-        input.email.toLowerCase(),
-        input.fullName,
-        input.passwordHash,
-        input.role,
-        now,
-      );
-    return {
-      id,
-      tenantId: input.tenantId,
-      email: input.email.toLowerCase(),
-      fullName: input.fullName,
-      role: input.role,
-      status: "active",
-      lastLoginAt: null,
-      createdAt: now,
-    };
+    return this.governance.createUser(input);
   }
-
   updateUserLogin(userId: string): void {
-    this.db
-      .prepare("UPDATE users SET last_login_at = ? WHERE id = ?")
-      .run(new Date().toISOString(), userId);
+    this.governance.updateUserLogin(userId);
   }
-
   updateMember(
     tenantId: string,
     userId: string,
     patch: { role?: Role; status?: "active" | "disabled" },
   ): PublicUser | null {
-    const existing = this.getUserById(tenantId, userId);
-    if (!existing) return null;
-    const role = patch.role ?? existing.role;
-    const status = patch.status ?? existing.status;
-    this.db
-      .prepare("UPDATE users SET role = ?, status = ? WHERE tenant_id = ? AND id = ?")
-      .run(role, status, tenantId, userId);
-    return this.toPublicUser({ ...existing, role, status });
+    return this.governance.updateMember(tenantId, userId, patch);
   }
 
   // --- API Keys ---
@@ -167,252 +137,28 @@ export class AgentGateRepository {
     createdBy: string | null;
     expiresAt: string | null;
   }): ApiKeyRecord {
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO api_keys (id, tenant_id, name, prefix, key_hash, scopes_json, role, created_by, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        input.tenantId,
-        input.name,
-        input.prefix,
-        input.keyHash,
-        JSON.stringify(input.scopes),
-        input.role,
-        input.createdBy,
-        input.expiresAt,
-        now,
-      );
-    return {
-      id,
-      tenantId: input.tenantId,
-      name: input.name,
-      prefix: input.prefix,
-      keyHash: input.keyHash,
-      scopes: input.scopes,
-      role: input.role,
-      createdBy: input.createdBy,
-      lastUsedAt: null,
-      revokedAt: null,
-      expiresAt: input.expiresAt,
-      createdAt: now,
-    };
+    return this.governance.createApiKey(input);
   }
-
   findApiKeyByHash(keyHash: string): ApiKeyRecord | null {
-    const row = this.db.prepare("SELECT * FROM api_keys WHERE key_hash = ?").get(keyHash) as
-      Record<string, unknown> | undefined;
-    return row ? this.mapApiKey(row) : null;
+    return this.governance.findApiKeyByHash(keyHash);
   }
-
   touchApiKey(keyId: string): void {
-    this.db
-      .prepare("UPDATE api_keys SET last_used_at = ? WHERE id = ?")
-      .run(new Date().toISOString(), keyId);
+    this.governance.touchApiKey(keyId);
   }
-
   listApiKeys(tenantId: string): Omit<ApiKeyRecord, "keyHash">[] {
-    const rows = this.db
-      .prepare("SELECT * FROM api_keys WHERE tenant_id = ? ORDER BY created_at DESC")
-      .all(tenantId) as Record<string, unknown>[];
-    return rows.map((r) => {
-      const k = this.mapApiKey(r);
-      const { keyHash: _hash, ...pub } = k;
-      return pub;
-    });
+    return this.governance.listApiKeys(tenantId);
   }
-
   revokeApiKey(tenantId: string, keyId: string): boolean {
-    const res = this.db
-      .prepare(
-        "UPDATE api_keys SET revoked_at = ? WHERE tenant_id = ? AND id = ? AND revoked_at IS NULL",
-      )
-      .run(new Date().toISOString(), tenantId, keyId);
-    return res.changes > 0;
-  }
-
-  // --- MCP Servers ---
-  listServers(tenantId: string): McpServerRecord[] {
-    const rows = this.db
-      .prepare("SELECT * FROM mcp_servers WHERE tenant_id = ? ORDER BY name ASC")
-      .all(tenantId) as Record<string, unknown>[];
-    return rows.map((r) => this.mapServer(r));
-  }
-
-  getServerByName(tenantId: string, name: string): McpServerRecord | null {
-    const row = this.db
-      .prepare("SELECT * FROM mcp_servers WHERE tenant_id = ? AND name = ?")
-      .get(tenantId, name) as Record<string, unknown> | undefined;
-    return row ? this.mapServer(row) : null;
-  }
-
-  getServerById(tenantId: string, id: string): McpServerRecord | null {
-    const row = this.db
-      .prepare("SELECT * FROM mcp_servers WHERE tenant_id = ? AND id = ?")
-      .get(tenantId, id) as Record<string, unknown> | undefined;
-    return row ? this.mapServer(row) : null;
-  }
-
-  createServer(input: {
-    id?: string;
-    tenantId: string;
-    name: string;
-    transport: "http" | "stdio" | "sandbox";
-    endpoint: string;
-    description: string;
-    tools: McpToolDef[];
-  }): McpServerRecord {
-    const id = input.id ?? crypto.randomUUID();
-    const now = new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO mcp_servers (id, tenant_id, name, transport, endpoint, description, status, tools_json, last_health_check_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
-      )
-      .run(
-        id,
-        input.tenantId,
-        input.name,
-        input.transport,
-        input.endpoint,
-        input.description,
-        JSON.stringify(input.tools),
-        now,
-        now,
-      );
-    return {
-      id,
-      tenantId: input.tenantId,
-      name: input.name,
-      transport: input.transport,
-      endpoint: input.endpoint,
-      description: input.description,
-      status: "active",
-      tools: input.tools,
-      lastHealthCheckAt: now,
-      createdAt: now,
-    };
-  }
-
-  setServerStatus(
-    tenantId: string,
-    id: string,
-    status: "active" | "paused" | "degraded",
-  ): McpServerRecord | null {
-    const existing = this.getServerById(tenantId, id);
-    if (!existing) return null;
-    const now = new Date().toISOString();
-    this.db
-      .prepare(
-        "UPDATE mcp_servers SET status = ?, last_health_check_at = ? WHERE tenant_id = ? AND id = ?",
-      )
-      .run(status, now, tenantId, id);
-    return { ...existing, status, lastHealthCheckAt: now };
-  }
-
-  // --- Agents ---
-  listAgents(tenantId: string): AgentRecord[] {
-    const rows = this.db
-      .prepare("SELECT * FROM agents WHERE tenant_id = ? ORDER BY created_at ASC")
-      .all(tenantId) as Record<string, unknown>[];
-    return rows.map((r) => this.mapAgent(r));
-  }
-
-  getAgentByName(tenantId: string, name: string): AgentRecord | null {
-    const row = this.db
-      .prepare("SELECT * FROM agents WHERE tenant_id = ? AND name = ?")
-      .get(tenantId, name) as Record<string, unknown> | undefined;
-    return row ? this.mapAgent(row) : null;
-  }
-
-  getAgentById(tenantId: string, id: string): AgentRecord | null {
-    const row = this.db
-      .prepare("SELECT * FROM agents WHERE tenant_id = ? AND id = ?")
-      .get(tenantId, id) as Record<string, unknown> | undefined;
-    return row ? this.mapAgent(row) : null;
-  }
-
-  createAgent(input: {
-    id?: string;
-    tenantId: string;
-    name: string;
-    framework: string;
-    ownerEmail: string;
-    roleScope: Role;
-    rateLimitRpm: number;
-  }): AgentRecord {
-    const id = input.id ?? crypto.randomUUID();
-    const now = new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO agents (id, tenant_id, name, framework, owner_email, role_scope, status, rate_limit_rpm, total_calls, blocked_calls, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, 0, 0, ?)`,
-      )
-      .run(
-        id,
-        input.tenantId,
-        input.name,
-        input.framework,
-        input.ownerEmail,
-        input.roleScope,
-        input.rateLimitRpm,
-        now,
-      );
-    return {
-      id,
-      tenantId: input.tenantId,
-      name: input.name,
-      framework: input.framework,
-      ownerEmail: input.ownerEmail,
-      roleScope: input.roleScope,
-      status: "active",
-      rateLimitRpm: input.rateLimitRpm,
-      totalCalls: 0,
-      blockedCalls: 0,
-      lastSeenAt: null,
-      createdAt: now,
-    };
-  }
-
-  setAgentStatus(tenantId: string, id: string, status: AgentStatus): AgentRecord | null {
-    const existing = this.getAgentById(tenantId, id);
-    if (!existing) return null;
-    this.db
-      .prepare("UPDATE agents SET status = ? WHERE tenant_id = ? AND id = ?")
-      .run(status, tenantId, id);
-    return { ...existing, status };
-  }
-
-  recordAgentCall(tenantId: string, agentId: string, blocked: boolean): void {
-    this.db
-      .prepare(
-        `UPDATE agents
-         SET total_calls = total_calls + 1,
-             blocked_calls = blocked_calls + ?,
-             last_seen_at = ?
-         WHERE tenant_id = ? AND id = ?`,
-      )
-      .run(blocked ? 1 : 0, new Date().toISOString(), tenantId, agentId);
+    return this.governance.revokeApiKey(tenantId, keyId);
   }
 
   // --- Policies ---
   listPolicies(tenantId: string): PolicyRecord[] {
-    const rows = this.db
-      .prepare("SELECT * FROM policies WHERE tenant_id = ? ORDER BY priority ASC, created_at ASC")
-      .all(tenantId) as Record<string, unknown>[];
-    return rows.map((r) => this.mapPolicy(r));
+    return this.governance.listPolicies(tenantId);
   }
-
   getPolicyById(tenantId: string, id: string): PolicyRecord | null {
-    const row = this.db
-      .prepare("SELECT * FROM policies WHERE tenant_id = ? AND id = ?")
-      .get(tenantId, id) as Record<string, unknown> | undefined;
-    return row ? this.mapPolicy(row) : null;
+    return this.governance.getPolicyById(tenantId, id);
   }
-
   createPolicy(input: {
     id?: string;
     tenantId: string;
@@ -428,42 +174,8 @@ export class AgentGateRepository {
     argPatterns: ArgPattern[];
     createdBy: string;
   }): PolicyRecord {
-    const id = input.id ?? crypto.randomUUID();
-    const now = new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO policies (
-          id, tenant_id, name, description, priority, enabled, action,
-          match_server_glob, match_tool_glob, match_role, min_risk_score,
-          arg_patterns_json, hit_count, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        input.tenantId,
-        input.name,
-        input.description,
-        input.priority,
-        input.enabled ? 1 : 0,
-        input.action,
-        input.matchServerGlob,
-        input.matchToolGlob,
-        input.matchRole,
-        input.minRiskScore,
-        JSON.stringify(input.argPatterns),
-        input.createdBy,
-        now,
-        now,
-      );
-    return {
-      ...input,
-      id,
-      hitCount: 0,
-      createdAt: now,
-      updatedAt: now,
-    };
+    return this.governance.createPolicy(input);
   }
-
   updatePolicy(
     tenantId: string,
     id: string,
@@ -483,67 +195,79 @@ export class AgentGateRepository {
       >
     >,
   ): PolicyRecord | null {
-    const existing = this.getPolicyById(tenantId, id);
-    if (!existing) return null;
-    const next: PolicyRecord = {
-      ...existing,
-      ...patch,
-      updatedAt: new Date().toISOString(),
-    };
-    this.db
-      .prepare(
-        `UPDATE policies
-         SET name = ?, description = ?, priority = ?, enabled = ?, action = ?,
-             match_server_glob = ?, match_tool_glob = ?, match_role = ?, min_risk_score = ?,
-             arg_patterns_json = ?, updated_at = ?
-         WHERE tenant_id = ? AND id = ?`,
-      )
-      .run(
-        next.name,
-        next.description,
-        next.priority,
-        next.enabled ? 1 : 0,
-        next.action,
-        next.matchServerGlob,
-        next.matchToolGlob,
-        next.matchRole,
-        next.minRiskScore,
-        JSON.stringify(next.argPatterns),
-        next.updatedAt,
-        tenantId,
-        id,
-      );
-    return next;
+    return this.governance.updatePolicy(tenantId, id, patch);
   }
-
   deletePolicy(tenantId: string, id: string): boolean {
-    const res = this.db
-      .prepare("DELETE FROM policies WHERE tenant_id = ? AND id = ?")
-      .run(tenantId, id);
-    return res.changes > 0;
+    return this.governance.deletePolicy(tenantId, id);
+  }
+  incrementPolicyHit(tenantId: string, id: string): void {
+    this.governance.incrementPolicyHit(tenantId, id);
   }
 
-  incrementPolicyHit(tenantId: string, id: string): void {
-    this.db
-      .prepare("UPDATE policies SET hit_count = hit_count + 1 WHERE tenant_id = ? AND id = ?")
-      .run(tenantId, id);
+  // --- MCP Servers ---
+  listServers(tenantId: string): McpServerRecord[] {
+    return this.registry.listServers(tenantId);
+  }
+  getServerByName(tenantId: string, name: string): McpServerRecord | null {
+    return this.registry.getServerByName(tenantId, name);
+  }
+  getServerById(tenantId: string, id: string): McpServerRecord | null {
+    return this.registry.getServerById(tenantId, id);
+  }
+  createServer(input: {
+    id?: string;
+    tenantId: string;
+    name: string;
+    transport: "http" | "stdio" | "sandbox";
+    endpoint: string;
+    description: string;
+    tools: McpToolDef[];
+  }): McpServerRecord {
+    return this.registry.createServer(input);
+  }
+  setServerStatus(
+    tenantId: string,
+    id: string,
+    status: "active" | "paused" | "degraded",
+  ): McpServerRecord | null {
+    return this.registry.setServerStatus(tenantId, id, status);
+  }
+
+  // --- Agents ---
+  listAgents(tenantId: string): AgentRecord[] {
+    return this.registry.listAgents(tenantId);
+  }
+  getAgentByName(tenantId: string, name: string): AgentRecord | null {
+    return this.registry.getAgentByName(tenantId, name);
+  }
+  getAgentById(tenantId: string, id: string): AgentRecord | null {
+    return this.registry.getAgentById(tenantId, id);
+  }
+  createAgent(input: {
+    id?: string;
+    tenantId: string;
+    name: string;
+    framework: string;
+    ownerEmail: string;
+    roleScope: Role;
+    rateLimitRpm: number;
+  }): AgentRecord {
+    return this.registry.createAgent(input);
+  }
+  setAgentStatus(tenantId: string, id: string, status: AgentStatus): AgentRecord | null {
+    return this.registry.setAgentStatus(tenantId, id, status);
+  }
+  recordAgentCall(tenantId: string, agentId: string, blocked: boolean): void {
+    this.registry.recordAgentCall(tenantId, agentId, blocked);
   }
 
   // --- Vault Secrets ---
   listVaultSecrets(tenantId: string): PublicVaultSecret[] {
-    const rows = this.db
-      .prepare("SELECT * FROM vault_secrets WHERE tenant_id = ? ORDER BY name ASC")
-      .all(tenantId) as Record<string, unknown>[];
-    return rows.map((r) => this.toPublicVault(this.mapVault(r)));
+    return this.registry.listVaultSecrets(tenantId);
   }
-
   getVaultSecretById(tenantId: string, id: string): VaultSecretRecord | null {
-    const row = this.db
-      .prepare("SELECT * FROM vault_secrets WHERE tenant_id = ? AND id = ?")
-      .get(tenantId, id) as Record<string, unknown> | undefined;
-    return row ? this.mapVault(row) : null;
+    return this.registry.getVaultSecretById(tenantId, id);
   }
-
   createVaultSecret(input: {
     tenantId: string;
     name: string;
@@ -554,173 +278,41 @@ export class AgentGateRepository {
     authTag: string;
     createdBy: string;
   }): PublicVaultSecret {
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO vault_secrets (
-          id, tenant_id, name, target_server_id, masked_preview, ciphertext, iv, auth_tag,
-          version, status, last_rotated_at, created_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, ?, ?)`,
-      )
-      .run(
-        id,
-        input.tenantId,
-        input.name,
-        input.targetServerId,
-        input.maskedPreview,
-        input.ciphertext,
-        input.iv,
-        input.authTag,
-        now,
-        input.createdBy,
-        now,
-      );
-    return {
-      id,
-      tenantId: input.tenantId,
-      name: input.name,
-      targetServerId: input.targetServerId,
-      maskedPreview: input.maskedPreview,
-      version: 1,
-      status: "active",
-      lastRotatedAt: now,
-      createdBy: input.createdBy,
-      createdAt: now,
-    };
+    return this.registry.createVaultSecret(input);
   }
-
   rotateVaultSecret(
     tenantId: string,
     id: string,
     next: { maskedPreview: string; ciphertext: string; iv: string; authTag: string },
   ): PublicVaultSecret | null {
-    const existing = this.getVaultSecretById(tenantId, id);
-    if (!existing) return null;
-    const now = new Date().toISOString();
-    const version = existing.version + 1;
-    this.db
-      .prepare(
-        `UPDATE vault_secrets
-         SET masked_preview = ?, ciphertext = ?, iv = ?, auth_tag = ?, version = ?, status = 'active', last_rotated_at = ?
-         WHERE tenant_id = ? AND id = ?`,
-      )
-      .run(next.maskedPreview, next.ciphertext, next.iv, next.authTag, version, now, tenantId, id);
-    return this.toPublicVault({
-      ...existing,
-      ...next,
-      version,
-      status: "active",
-      lastRotatedAt: now,
-    });
+    return this.registry.rotateVaultSecret(tenantId, id, next);
   }
-
   revokeVaultSecret(tenantId: string, id: string): PublicVaultSecret | null {
-    const existing = this.getVaultSecretById(tenantId, id);
-    if (!existing) return null;
-    this.db
-      .prepare("UPDATE vault_secrets SET status = 'revoked' WHERE tenant_id = ? AND id = ?")
-      .run(tenantId, id);
-    return this.toPublicVault({ ...existing, status: "revoked" });
+    return this.registry.revokeVaultSecret(tenantId, id);
   }
 
-  // --- Tool Traces ---
+  // --- Traces, Approvals, Webhooks, Audit ---
   insertTrace(
     input: Omit<ToolTraceRecord, "id" | "createdAt"> & { createdAt?: string },
   ): ToolTraceRecord {
-    const id = crypto.randomUUID();
-    const createdAt = input.createdAt ?? new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO tool_traces (
-          id, tenant_id, trace_id, span_id, agent_id, agent_name, server_id, server_name, tool_name,
-          decision, risk_score, matched_policy_id, matched_policy_name, reason,
-          dlp_findings_json, redacted_args_json, redacted_result_json, pipeline_spans_json,
-          latency_ms, estimated_cost_usd, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        input.tenantId,
-        input.traceId,
-        input.spanId,
-        input.agentId,
-        input.agentName,
-        input.serverId,
-        input.serverName,
-        input.toolName,
-        input.decision,
-        input.riskScore,
-        input.matchedPolicyId,
-        input.matchedPolicyName,
-        input.reason,
-        JSON.stringify(input.dlpFindings),
-        JSON.stringify(input.redactedArgs),
-        input.redactedResult ? JSON.stringify(input.redactedResult) : null,
-        JSON.stringify(input.pipelineSpans),
-        input.latencyMs,
-        input.estimatedCostUsd,
-        createdAt,
-      );
-    return { ...input, id, createdAt };
+    return this.observability.insertTrace(input);
   }
-
   listTraces(
     tenantId: string,
-    filters: {
+    filters?: {
       decision?: string;
       agentName?: string;
       search?: string;
       minRisk?: number;
       limit?: number;
-    } = {},
+    },
   ): ToolTraceRecord[] {
-    const clauses: string[] = ["tenant_id = ?"];
-    const params: (string | number)[] = [tenantId];
-
-    if (filters.decision) {
-      clauses.push("decision = ?");
-      params.push(filters.decision);
-    }
-    if (filters.agentName) {
-      clauses.push("agent_name = ?");
-      params.push(filters.agentName);
-    }
-    if (typeof filters.minRisk === "number" && Number.isFinite(filters.minRisk)) {
-      clauses.push("risk_score >= ?");
-      params.push(filters.minRisk);
-    }
-    if (filters.search) {
-      const like = `%${filters.search}%`;
-      clauses.push(
-        "(tool_name LIKE ? OR server_name LIKE ? OR agent_name LIKE ? OR reason LIKE ?)",
-      );
-      params.push(like, like, like, like);
-    }
-
-    const rawLimit =
-      typeof filters.limit === "number" && Number.isFinite(filters.limit)
-        ? Math.floor(filters.limit)
-        : 50;
-    const limit = Math.min(200, Math.max(1, rawLimit));
-    params.push(limit);
-
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM tool_traces WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC LIMIT ?`,
-      )
-      .all(...params) as Record<string, unknown>[];
-    return rows.map((r) => this.mapTrace(r));
+    return this.observability.listTraces(tenantId, filters);
   }
-
   getTraceById(tenantId: string, id: string): ToolTraceRecord | null {
-    const row = this.db
-      .prepare("SELECT * FROM tool_traces WHERE tenant_id = ? AND (id = ? OR trace_id = ?)")
-      .get(tenantId, id, id) as Record<string, unknown> | undefined;
-    return row ? this.mapTrace(row) : null;
+    return this.observability.getTraceById(tenantId, id);
   }
 
-  // --- Approvals ---
   createApproval(
     input: Omit<
       ApprovalRecord,
@@ -734,76 +326,17 @@ export class AgentGateRepository {
       | "createdAt"
     >,
   ): ApprovalRecord {
-    const id = crypto.randomUUID();
-    const createdAt = new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO approvals (
-          id, tenant_id, trace_id, agent_id, agent_name, server_name, tool_name,
-          risk_score, matched_policy_name, reason, redacted_args_json, status, expires_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-      )
-      .run(
-        id,
-        input.tenantId,
-        input.traceId,
-        input.agentId,
-        input.agentName,
-        input.serverName,
-        input.toolName,
-        input.riskScore,
-        input.matchedPolicyName,
-        input.reason,
-        JSON.stringify(input.redactedArgs),
-        input.expiresAt,
-        createdAt,
-      );
-    return {
-      ...input,
-      id,
-      status: "pending",
-      reviewerEmail: null,
-      reviewNote: null,
-      executionResult: null,
-      reviewedAt: null,
-      executedAt: null,
-      createdAt,
-    };
+    return this.observability.createApproval(input);
   }
-
   expireOverdueApprovals(tenantId: string): number {
-    const now = new Date().toISOString();
-    const res = this.db
-      .prepare(
-        `UPDATE approvals SET status = 'expired'
-         WHERE tenant_id = ? AND status = 'pending' AND expires_at < ?`,
-      )
-      .run(tenantId, now);
-    return Number(res.changes);
+    return this.observability.expireOverdueApprovals(tenantId);
   }
-
   listApprovals(tenantId: string, status?: string): ApprovalRecord[] {
-    this.expireOverdueApprovals(tenantId);
-    const rows = status
-      ? (this.db
-          .prepare(
-            "SELECT * FROM approvals WHERE tenant_id = ? AND status = ? ORDER BY created_at DESC",
-          )
-          .all(tenantId, status) as Record<string, unknown>[])
-      : (this.db
-          .prepare("SELECT * FROM approvals WHERE tenant_id = ? ORDER BY created_at DESC")
-          .all(tenantId) as Record<string, unknown>[]);
-    return rows.map((r) => this.mapApproval(r));
+    return this.observability.listApprovals(tenantId, status);
   }
-
   getApprovalById(tenantId: string, id: string): ApprovalRecord | null {
-    this.expireOverdueApprovals(tenantId);
-    const row = this.db
-      .prepare("SELECT * FROM approvals WHERE tenant_id = ? AND id = ?")
-      .get(tenantId, id) as Record<string, unknown> | undefined;
-    return row ? this.mapApproval(row) : null;
+    return this.observability.getApprovalById(tenantId, id);
   }
-
   updateApprovalStatus(
     tenantId: string,
     id: string,
@@ -816,61 +349,21 @@ export class AgentGateRepository {
       executedAt?: string | null;
     },
   ): ApprovalRecord | null {
-    const existing = this.getApprovalById(tenantId, id);
-    if (!existing) return null;
-    const next: ApprovalRecord = {
-      ...existing,
-      ...patch,
-    };
-    this.db
-      .prepare(
-        `UPDATE approvals
-         SET status = ?, reviewer_email = ?, review_note = ?, execution_result_json = ?,
-             reviewed_at = ?, executed_at = ?
-         WHERE tenant_id = ? AND id = ?`,
-      )
-      .run(
-        next.status,
-        next.reviewerEmail,
-        next.reviewNote,
-        next.executionResult ? JSON.stringify(next.executionResult) : null,
-        next.reviewedAt,
-        next.executedAt,
-        tenantId,
-        id,
-      );
-    return next;
+    return this.observability.updateApprovalStatus(tenantId, id, patch);
   }
 
-  // --- Webhooks ---
   listWebhookEndpoints(tenantId: string): PublicWebhookEndpoint[] {
-    const rows = this.db
-      .prepare("SELECT * FROM webhook_endpoints WHERE tenant_id = ? ORDER BY created_at DESC")
-      .all(tenantId) as Record<string, unknown>[];
-    return rows.map((r) => this.toPublicWebhook(this.mapWebhookEndpoint(r)));
+    return this.observability.listWebhookEndpoints(tenantId);
   }
-
   listRawWebhookEndpoints(tenantId: string): WebhookEndpointRecord[] {
-    const rows = this.db
-      .prepare("SELECT * FROM webhook_endpoints WHERE tenant_id = ? AND enabled = 1")
-      .all(tenantId) as Record<string, unknown>[];
-    return rows.map((r) => this.mapWebhookEndpoint(r));
+    return this.observability.listRawWebhookEndpoints(tenantId);
   }
-
   getWebhookEndpointById(tenantId: string, id: string): WebhookEndpointRecord | null {
-    const row = this.db
-      .prepare("SELECT * FROM webhook_endpoints WHERE tenant_id = ? AND id = ?")
-      .get(tenantId, id) as Record<string, unknown> | undefined;
-    return row ? this.mapWebhookEndpoint(row) : null;
+    return this.observability.getWebhookEndpointById(tenantId, id);
   }
-
   deleteWebhookEndpoint(tenantId: string, id: string): boolean {
-    const res = this.db
-      .prepare("DELETE FROM webhook_endpoints WHERE tenant_id = ? AND id = ?")
-      .run(tenantId, id);
-    return Number(res.changes) > 0;
+    return this.observability.deleteWebhookEndpoint(tenantId, id);
   }
-
   createWebhookEndpoint(input: {
     tenantId: string;
     name: string;
@@ -881,85 +374,19 @@ export class AgentGateRepository {
     signingKeyIv: string;
     signingKeyTag: string;
   }): PublicWebhookEndpoint {
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO webhook_endpoints (
-          id, tenant_id, name, url, events_json, secret_hash,
-          signing_key_ciphertext, signing_key_iv, signing_key_tag, enabled, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-      )
-      .run(
-        id,
-        input.tenantId,
-        input.name,
-        input.url,
-        JSON.stringify(input.events),
-        input.secretHash,
-        input.signingKeyCiphertext,
-        input.signingKeyIv,
-        input.signingKeyTag,
-        now,
-      );
-    return {
-      id,
-      tenantId: input.tenantId,
-      name: input.name,
-      url: input.url,
-      events: input.events,
-      enabled: true,
-      createdAt: now,
-    };
+    return this.observability.createWebhookEndpoint(input);
   }
-
   insertWebhookDelivery(
     input: Omit<WebhookDeliveryRecord, "id" | "createdAt">,
   ): WebhookDeliveryRecord {
-    const id = crypto.randomUUID();
-    const createdAt = new Date().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO webhook_deliveries (
-          id, tenant_id, endpoint_id, event_type, payload_json, signature, status,
-          attempts, last_status_code, last_error, next_retry_at, delivered_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        input.tenantId,
-        input.endpointId,
-        input.eventType,
-        JSON.stringify(input.payload),
-        input.signature,
-        input.status,
-        input.attempts,
-        input.lastStatusCode,
-        input.lastError,
-        input.nextRetryAt,
-        input.deliveredAt,
-        createdAt,
-      );
-    return { ...input, id, createdAt };
+    return this.observability.insertWebhookDelivery(input);
   }
-
-  listWebhookDeliveries(tenantId: string, limit = 50): WebhookDeliveryRecord[] {
-    const safeLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.floor(limit))) : 50;
-    const rows = this.db
-      .prepare(
-        "SELECT * FROM webhook_deliveries WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?",
-      )
-      .all(tenantId, safeLimit) as Record<string, unknown>[];
-    return rows.map((r) => this.mapWebhookDelivery(r));
+  listWebhookDeliveries(tenantId: string, limit?: number): WebhookDeliveryRecord[] {
+    return this.observability.listWebhookDeliveries(tenantId, limit);
   }
-
   getWebhookDeliveryById(tenantId: string, id: string): WebhookDeliveryRecord | null {
-    const row = this.db
-      .prepare("SELECT * FROM webhook_deliveries WHERE tenant_id = ? AND id = ?")
-      .get(tenantId, id) as Record<string, unknown> | undefined;
-    return row ? this.mapWebhookDelivery(row) : null;
+    return this.observability.getWebhookDeliveryById(tenantId, id);
   }
-
   updateWebhookDelivery(
     tenantId: string,
     id: string,
@@ -976,31 +403,9 @@ export class AgentGateRepository {
       >
     >,
   ): WebhookDeliveryRecord | null {
-    const existing = this.getWebhookDeliveryById(tenantId, id);
-    if (!existing) return null;
-    const next = { ...existing, ...patch };
-    this.db
-      .prepare(
-        `UPDATE webhook_deliveries
-         SET status = ?, attempts = ?, last_status_code = ?, last_error = ?,
-             next_retry_at = ?, delivered_at = ?, signature = ?
-         WHERE tenant_id = ? AND id = ?`,
-      )
-      .run(
-        next.status,
-        next.attempts,
-        next.lastStatusCode,
-        next.lastError,
-        next.nextRetryAt,
-        next.deliveredAt,
-        next.signature,
-        tenantId,
-        id,
-      );
-    return next;
+    return this.observability.updateWebhookDelivery(tenantId, id, patch);
   }
 
-  // --- Audit Logs (Hash Chain) ---
   appendAudit(input: {
     tenantId: string;
     actorEmail: string;
@@ -1012,86 +417,13 @@ export class AgentGateRepository {
     metadata?: Record<string, unknown>;
     createdAt?: string;
   }): AuditLogRecord {
-    return withTransaction(this.db, () => {
-      const latest = this.db
-        .prepare(
-          "SELECT seq, entry_hash FROM audit_logs WHERE tenant_id = ? ORDER BY seq DESC LIMIT 1",
-        )
-        .get(input.tenantId) as { seq: number; entry_hash: string } | undefined;
-
-      const seq = latest ? Number(latest.seq) + 1 : 1;
-      const prevHash = latest ? latest.entry_hash : GENESIS_HASH;
-      const id = crypto.randomUUID();
-      const createdAt = input.createdAt ?? new Date().toISOString();
-      const metadata = input.metadata ?? {};
-      const entryHash = computeAuditHash({
-        tenantId: input.tenantId,
-        seq,
-        actorEmail: input.actorEmail,
-        actorRole: input.actorRole,
-        action: input.action,
-        resourceType: input.resourceType,
-        resourceId: input.resourceId,
-        summary: input.summary,
-        metadata,
-        prevHash,
-        createdAt,
-      });
-
-      this.db
-        .prepare(
-          `INSERT INTO audit_logs (
-            id, tenant_id, seq, actor_email, actor_role, action, resource_type,
-            resource_id, summary, metadata_json, prev_hash, entry_hash, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          id,
-          input.tenantId,
-          seq,
-          input.actorEmail,
-          input.actorRole,
-          input.action,
-          input.resourceType,
-          input.resourceId,
-          input.summary,
-          JSON.stringify(metadata),
-          prevHash,
-          entryHash,
-          createdAt,
-        );
-
-      return {
-        id,
-        tenantId: input.tenantId,
-        seq,
-        actorEmail: input.actorEmail,
-        actorRole: input.actorRole,
-        action: input.action,
-        resourceType: input.resourceType,
-        resourceId: input.resourceId,
-        summary: input.summary,
-        metadata,
-        prevHash,
-        entryHash,
-        createdAt,
-      };
-    });
+    return this.observability.appendAudit(input);
   }
-
-  listAuditLogs(tenantId: string, limit = 100): AuditLogRecord[] {
-    const safeLimit = Number.isFinite(limit) ? Math.min(500, Math.max(1, Math.floor(limit))) : 100;
-    const rows = this.db
-      .prepare("SELECT * FROM audit_logs WHERE tenant_id = ? ORDER BY seq DESC LIMIT ?")
-      .all(tenantId, safeLimit) as Record<string, unknown>[];
-    return rows.map((r) => this.mapAudit(r));
+  listAuditLogs(tenantId: string, limit?: number): AuditLogRecord[] {
+    return this.observability.listAuditLogs(tenantId, limit);
   }
-
   verifyTenantAuditChain(tenantId: string) {
-    const rows = this.db
-      .prepare("SELECT * FROM audit_logs WHERE tenant_id = ? ORDER BY seq ASC")
-      .all(tenantId) as Record<string, unknown>[];
-    return verifyAuditChain(rows.map((r) => this.mapAudit(r)));
+    return this.observability.verifyTenantAuditChain(tenantId);
   }
 
   // --- Dashboard Overview ---
@@ -1163,7 +495,6 @@ export class AgentGateRepository {
       },
     ];
 
-    // Build 8-bucket timeline from recent traces
     const now = Date.now();
     const bucketMs = 3 * 60 * 60 * 1000;
     const timeline = Array.from({ length: 8 }, (_, idx) => {
@@ -1218,252 +549,6 @@ export class AgentGateRepository {
       topPolicies,
       recentTraces: traces.slice(0, 8),
       auditIntegrity: auditVerification,
-    };
-  }
-
-  // --- Mappers ---
-  private mapTenant(r: Record<string, unknown>): TenantRecord {
-    return {
-      id: String(r.id),
-      slug: String(r.slug),
-      name: String(r.name),
-      plan: String(r.plan) as TenantRecord["plan"],
-      rateLimitRpm: Number(r.rate_limit_rpm),
-      createdAt: String(r.created_at),
-      updatedAt: String(r.updated_at),
-    };
-  }
-
-  private mapUser(r: Record<string, unknown>): UserRecord {
-    return {
-      id: String(r.id),
-      tenantId: String(r.tenant_id),
-      email: String(r.email),
-      fullName: String(r.full_name),
-      passwordHash: String(r.password_hash),
-      role: String(r.role) as Role,
-      status: String(r.status) as "active" | "disabled",
-      lastLoginAt: r.last_login_at ? String(r.last_login_at) : null,
-      createdAt: String(r.created_at),
-    };
-  }
-
-  private toPublicUser(u: UserRecord): PublicUser {
-    const { passwordHash: _pw, ...pub } = u;
-    return pub;
-  }
-
-  private mapApiKey(r: Record<string, unknown>): ApiKeyRecord {
-    return {
-      id: String(r.id),
-      tenantId: String(r.tenant_id),
-      name: String(r.name),
-      prefix: String(r.prefix),
-      keyHash: String(r.key_hash),
-      scopes: parseJson<string[]>(r.scopes_json, []),
-      role: String(r.role) as Role,
-      createdBy: r.created_by ? String(r.created_by) : null,
-      lastUsedAt: r.last_used_at ? String(r.last_used_at) : null,
-      revokedAt: r.revoked_at ? String(r.revoked_at) : null,
-      expiresAt: r.expires_at ? String(r.expires_at) : null,
-      createdAt: String(r.created_at),
-    };
-  }
-
-  private mapServer(r: Record<string, unknown>): McpServerRecord {
-    return {
-      id: String(r.id),
-      tenantId: String(r.tenant_id),
-      name: String(r.name),
-      transport: String(r.transport) as McpServerRecord["transport"],
-      endpoint: String(r.endpoint),
-      description: String(r.description),
-      status: String(r.status) as McpServerRecord["status"],
-      tools: parseJson<McpToolDef[]>(r.tools_json, []),
-      lastHealthCheckAt: r.last_health_check_at ? String(r.last_health_check_at) : null,
-      createdAt: String(r.created_at),
-    };
-  }
-
-  private mapAgent(r: Record<string, unknown>): AgentRecord {
-    return {
-      id: String(r.id),
-      tenantId: String(r.tenant_id),
-      name: String(r.name),
-      framework: String(r.framework),
-      ownerEmail: String(r.owner_email),
-      roleScope: String(r.role_scope) as Role,
-      status: String(r.status) as AgentStatus,
-      rateLimitRpm: Number(r.rate_limit_rpm),
-      totalCalls: Number(r.total_calls),
-      blockedCalls: Number(r.blocked_calls),
-      lastSeenAt: r.last_seen_at ? String(r.last_seen_at) : null,
-      createdAt: String(r.created_at),
-    };
-  }
-
-  private mapPolicy(r: Record<string, unknown>): PolicyRecord {
-    return {
-      id: String(r.id),
-      tenantId: String(r.tenant_id),
-      name: String(r.name),
-      description: String(r.description),
-      priority: Number(r.priority),
-      enabled: Number(r.enabled) === 1,
-      action: String(r.action) as PolicyAction,
-      matchServerGlob: String(r.match_server_glob),
-      matchToolGlob: String(r.match_tool_glob),
-      matchRole: r.match_role ? (String(r.match_role) as Role) : null,
-      minRiskScore: Number(r.min_risk_score),
-      argPatterns: parseJson<ArgPattern[]>(r.arg_patterns_json, []),
-      hitCount: Number(r.hit_count),
-      createdBy: String(r.created_by),
-      createdAt: String(r.created_at),
-      updatedAt: String(r.updated_at),
-    };
-  }
-
-  private mapVault(r: Record<string, unknown>): VaultSecretRecord {
-    return {
-      id: String(r.id),
-      tenantId: String(r.tenant_id),
-      name: String(r.name),
-      targetServerId: r.target_server_id ? String(r.target_server_id) : null,
-      maskedPreview: String(r.masked_preview),
-      ciphertext: String(r.ciphertext),
-      iv: String(r.iv),
-      authTag: String(r.auth_tag),
-      version: Number(r.version),
-      status: String(r.status) as "active" | "revoked",
-      lastRotatedAt: String(r.last_rotated_at),
-      createdBy: String(r.created_by),
-      createdAt: String(r.created_at),
-    };
-  }
-
-  private toPublicVault(v: VaultSecretRecord): PublicVaultSecret {
-    const { ciphertext: _c, iv: _iv, authTag: _t, ...pub } = v;
-    return pub;
-  }
-
-  private mapTrace(r: Record<string, unknown>): ToolTraceRecord {
-    return {
-      id: String(r.id),
-      tenantId: String(r.tenant_id),
-      traceId: String(r.trace_id),
-      spanId: String(r.span_id),
-      agentId: r.agent_id ? String(r.agent_id) : null,
-      agentName: String(r.agent_name),
-      serverId: r.server_id ? String(r.server_id) : null,
-      serverName: String(r.server_name),
-      toolName: String(r.tool_name),
-      decision: String(r.decision) as TraceDecision,
-      riskScore: Number(r.risk_score),
-      matchedPolicyId: r.matched_policy_id ? String(r.matched_policy_id) : null,
-      matchedPolicyName: r.matched_policy_name ? String(r.matched_policy_name) : null,
-      reason: String(r.reason),
-      dlpFindings: parseJson<DlpFinding[]>(r.dlp_findings_json, []),
-      redactedArgs: parseJson<Record<string, unknown>>(r.redacted_args_json, {}),
-      redactedResult: r.redacted_result_json
-        ? parseJson<Record<string, unknown>>(r.redacted_result_json, {})
-        : null,
-      pipelineSpans: parseJson<PipelineSpan[]>(r.pipeline_spans_json, []),
-      latencyMs: Number(r.latency_ms),
-      estimatedCostUsd: Number(r.estimated_cost_usd),
-      createdAt: String(r.created_at),
-    };
-  }
-
-  private mapApproval(r: Record<string, unknown>): ApprovalRecord {
-    return {
-      id: String(r.id),
-      tenantId: String(r.tenant_id),
-      traceId: String(r.trace_id),
-      agentId: r.agent_id ? String(r.agent_id) : null,
-      agentName: String(r.agent_name),
-      serverName: String(r.server_name),
-      toolName: String(r.tool_name),
-      riskScore: Number(r.risk_score),
-      matchedPolicyName: String(r.matched_policy_name),
-      reason: String(r.reason),
-      redactedArgs: parseJson<Record<string, unknown>>(r.redacted_args_json, {}),
-      status: String(r.status) as ApprovalStatus,
-      reviewerEmail: r.reviewer_email ? String(r.reviewer_email) : null,
-      reviewNote: r.review_note ? String(r.review_note) : null,
-      executionResult: r.execution_result_json
-        ? parseJson<Record<string, unknown>>(r.execution_result_json, {})
-        : null,
-      expiresAt: String(r.expires_at),
-      reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
-      executedAt: r.executed_at ? String(r.executed_at) : null,
-      createdAt: String(r.created_at),
-    };
-  }
-
-  private mapWebhookEndpoint(r: Record<string, unknown>): WebhookEndpointRecord {
-    return {
-      id: String(r.id),
-      tenantId: String(r.tenant_id),
-      name: String(r.name),
-      url: String(r.url),
-      events: parseJson<string[]>(r.events_json, []),
-      secretHash: String(r.secret_hash),
-      signingKeyCiphertext: String(r.signing_key_ciphertext),
-      signingKeyIv: String(r.signing_key_iv),
-      signingKeyTag: String(r.signing_key_tag),
-      enabled: Number(r.enabled) === 1,
-      createdAt: String(r.created_at),
-    };
-  }
-
-  private toPublicWebhook(e: WebhookEndpointRecord): PublicWebhookEndpoint {
-    return {
-      id: e.id,
-      tenantId: e.tenantId,
-      name: e.name,
-      url: e.url,
-      events: e.events,
-      enabled: e.enabled,
-      createdAt: e.createdAt,
-    };
-  }
-
-  private mapWebhookDelivery(r: Record<string, unknown>): WebhookDeliveryRecord {
-    return {
-      id: String(r.id),
-      tenantId: String(r.tenant_id),
-      endpointId: String(r.endpoint_id),
-      eventType: String(r.event_type),
-      payload: parseJson<Record<string, unknown>>(r.payload_json, {}),
-      signature: String(r.signature),
-      status: String(r.status) as WebhookDeliveryStatus,
-      attempts: Number(r.attempts),
-      lastStatusCode:
-        r.last_status_code !== null && r.last_status_code !== undefined
-          ? Number(r.last_status_code)
-          : null,
-      lastError: r.last_error ? String(r.last_error) : null,
-      nextRetryAt: r.next_retry_at ? String(r.next_retry_at) : null,
-      deliveredAt: r.delivered_at ? String(r.delivered_at) : null,
-      createdAt: String(r.created_at),
-    };
-  }
-
-  private mapAudit(r: Record<string, unknown>): AuditLogRecord {
-    return {
-      id: String(r.id),
-      tenantId: String(r.tenant_id),
-      seq: Number(r.seq),
-      actorEmail: String(r.actor_email),
-      actorRole: String(r.actor_role),
-      action: String(r.action),
-      resourceType: String(r.resource_type),
-      resourceId: String(r.resource_id),
-      summary: String(r.summary),
-      metadata: parseJson<Record<string, unknown>>(r.metadata_json, {}),
-      prevHash: String(r.prev_hash),
-      entryHash: String(r.entry_hash),
-      createdAt: String(r.created_at),
     };
   }
 }

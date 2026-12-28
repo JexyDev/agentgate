@@ -78,6 +78,33 @@ const DLP_RULES: readonly DlpRule[] = [
   },
 ];
 
+function calculateShannonEntropy(value: string): number {
+  if (value.length === 0) return 0;
+  const freq = new Map<string, number>();
+  for (const ch of value) {
+    freq.set(ch, (freq.get(ch) ?? 0) + 1);
+  }
+  let entropy = 0;
+  for (const count of freq.values()) {
+    const p = count / value.length;
+    entropy -= p * Math.log2(p);
+  }
+  return entropy;
+}
+
+function isLikelyUnknownSecret(token: string): boolean {
+  if (token.length < 32 || token.length > 256) return false;
+  // Ignore URLs, pure hex digests (e.g. git SHA / SHA-256), UUIDs, and already redacted placeholders.
+  if (token.startsWith("[REDACTED:") || token.includes("://")) return false;
+  if (/^[0-9a-fA-F-]+$/.test(token)) return false;
+  // Require mixed character classes (lower, upper, digit) to avoid flagging long prose identifiers.
+  const hasLower = /[a-z]/.test(token);
+  const hasUpper = /[A-Z]/.test(token);
+  const hasDigit = /\d/.test(token);
+  if (!(hasLower && hasUpper && hasDigit)) return false;
+  return calculateShannonEntropy(token) >= 4.2;
+}
+
 function isPlausibleIndonesiaNik(raw: string): boolean {
   if (!/^\d{16}$/.test(raw)) return false;
   const dayRaw = Number(raw.slice(6, 8));
@@ -97,9 +124,15 @@ function redactString(
   findings: DlpFinding[],
   redactEmails: boolean,
 ): string {
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    input.trim(),
+  );
   let output = input;
   for (const rule of DLP_RULES) {
     if (rule.kind === "email_pii" && !redactEmails) {
+      continue;
+    }
+    if (rule.kind === "credit_card" && isUuid) {
       continue;
     }
     const re = new RegExp(rule.regex.source, rule.regex.flags);
@@ -116,6 +149,27 @@ function redactString(
       return `[REDACTED:${rule.kind.toUpperCase()}]`;
     });
   }
+  // Catch unknown high-entropy API tokens not covered by explicit prefix rules.
+  output = output.replace(
+    /\b[A-Za-z0-9+/=_-]{32,256}\b/g,
+    (token, offset: number, full: string) => {
+      // Skip matches that belong to a URL token (e.g. path segments after `https://...`).
+      const before = full.slice(Math.max(0, offset - 64), offset);
+      if (/https?:\/\/\S*$/.test(before)) {
+        return token;
+      }
+      if (!isLikelyUnknownSecret(token)) {
+        return token;
+      }
+      findings.push({
+        kind: "high_entropy_secret",
+        path,
+        severity: "high",
+        preview: previewMatch(token),
+      });
+      return "[REDACTED:HIGH_ENTROPY_SECRET]";
+    },
+  );
   return output;
 }
 

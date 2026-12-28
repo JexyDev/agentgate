@@ -2,6 +2,17 @@
 
 All notable changes to AgentGate are documented in this file following Keep a Changelog and Semantic Versioning.
 
+## [1.4.0] - 2026-12-28
+
+### Added
+- **Modular architecture refactor (SRP):**
+  - Split `src/db/repository.ts` (1,469 lines) into `src/db/mappers.ts`, `src/db/repos/governance-repo.ts`, `src/db/repos/registry-repo.ts`, `src/db/repos/observability-repo.ts`, and a thin facade `src/db/repository.ts`.
+  - Split `src/api/router.ts` (1,032 lines) into `src/api/routes/context.ts`, `src/api/routes/governance-routes.ts`, `src/api/routes/registry-routes.ts`, `src/api/routes/observability-routes.ts`, and a lean dispatcher `src/api/router.ts` (<210 lines).
+- **Performance optimizations:** Per-tenant policy list cache with write invalidation (`GovernanceRepository`) and pre-compiled glob regex cache (`src/core/policy-engine.ts`).
+- **Shannon entropy DLP detector (`src/core/dlp.ts`):** Flags unknown high-entropy API tokens (`>= 32` chars, mixed classes, entropy `>= 4.2`) while skipping UUIDs, hex digests, and URLs.
+- **Persistent `Idempotency-Key` support:** Added `idempotency_keys` table (SQLite + PostgreSQL 16 RLS migration `004_idempotency_keys.sql`) protecting `POST /api/v1/policies` and `POST /api/v1/approvals/:id/approve|reject`.
+- **Registry HTTP Proxy Test UI:** Interactive panel on `http` MCP servers to send policy-checked proxy calls with optional active Vault secret injection.
+
 ## [1.2.0] - 2026-12-28
 
 ### Added

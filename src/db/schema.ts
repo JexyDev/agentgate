@@ -196,6 +196,16 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   UNIQUE (tenant_id, seq)
 );
 
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  idem_key TEXT NOT NULL,
+  endpoint TEXT NOT NULL,
+  status_code INTEGER NOT NULL,
+  response_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, idem_key, endpoint)
+);
+
 CREATE INDEX IF NOT EXISTS idx_policies_eval ON policies (tenant_id, enabled, priority);
 CREATE INDEX IF NOT EXISTS idx_traces_created ON tool_traces (tenant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_traces_decision ON tool_traces (tenant_id, decision);

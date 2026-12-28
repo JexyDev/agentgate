@@ -14,21 +14,38 @@ export interface PolicyEvaluationResult {
   reason: string;
 }
 
-export function matchGlob(pattern: string, value: string): boolean {
-  const branches = pattern
+const globRegexCache = new Map<string, RegExp[]>();
+
+function compileGlobBranches(pattern: string): RegExp[] {
+  const key = pattern.trim().toLowerCase();
+  const cached = globRegexCache.get(key);
+  if (cached) {
+    return cached;
+  }
+  const branches = key
     .split("|")
     .map((b) => b.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((branch) => {
+      const escaped = branch
+        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+        .replace(/\*/g, ".*")
+        .replace(/\?/g, ".");
+      return new RegExp(`^${escaped}$`);
+    });
+  // Bound cache size defensively against unbounded dynamic patterns.
+  if (globRegexCache.size > 1000) {
+    globRegexCache.clear();
+  }
+  globRegexCache.set(key, branches);
+  return branches;
+}
+
+export function matchGlob(pattern: string, value: string): boolean {
+  const branches = compileGlobBranches(pattern);
   if (branches.length === 0) return false;
   const lowered = value.toLowerCase();
-  return branches.some((branch) => {
-    const escaped = branch
-      .toLowerCase()
-      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-      .replace(/\*/g, ".*")
-      .replace(/\?/g, ".");
-    return new RegExp(`^${escaped}$`).test(lowered);
-  });
+  return branches.some((regex) => regex.test(lowered));
 }
 
 function getNestedValue(obj: Record<string, unknown>, fieldPath: string): unknown {

@@ -1,5 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Bot, PauseCircle, PlayCircle, Plus, RotateCcw, Server, ShieldOff } from "lucide-react";
+import {
+  Bot,
+  PauseCircle,
+  PlayCircle,
+  Plus,
+  RotateCcw,
+  Send,
+  Server,
+  ShieldOff,
+} from "lucide-react";
 import { apiFetch } from "../lib/api.js";
 import { ErrorBanner, LoadingState, PageHeader, StatusBadge } from "../components/Ui.js";
 
@@ -25,9 +34,16 @@ interface AgentItem {
   blockedCalls: number;
 }
 
+interface VaultSecretOption {
+  id: string;
+  name: string;
+  status: string;
+}
+
 export function RegistryPage() {
   const [servers, setServers] = useState<ServerItem[]>([]);
   const [agents, setAgents] = useState<AgentItem[]>([]);
+  const [vaultSecrets, setVaultSecrets] = useState<VaultSecretOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,6 +60,14 @@ export function RegistryPage() {
   const [serverDescription, setServerDescription] = useState("");
   const [serverToolName, setServerToolName] = useState("fetch_status");
 
+  // HTTP proxy test state
+  const [proxyServerId, setProxyServerId] = useState<string | null>(null);
+  const [proxyTool, setProxyTool] = useState("fetch_status");
+  const [proxySecretId, setProxySecretId] = useState("");
+  const [proxyArgs, setProxyArgs] = useState("{}");
+  const [proxyResult, setProxyResult] = useState<string | null>(null);
+  const [proxyBusy, setProxyBusy] = useState(false);
+
   async function load() {
     setLoading(true);
     setError(null);
@@ -54,6 +78,12 @@ export function RegistryPage() {
       ]);
       setServers(sRes.servers);
       setAgents(aRes.agents);
+      try {
+        const vRes = await apiFetch<{ secrets: VaultSecretOption[] }>("/api/v1/vault");
+        setVaultSecrets(vRes.secrets.filter((s) => s.status === "active"));
+      } catch {
+        setVaultSecrets([]);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load registry.");
     } finally {
@@ -143,11 +173,38 @@ export function RegistryPage() {
     }
   }
 
+  async function runProxyTest(e: FormEvent) {
+    e.preventDefault();
+    if (!proxyServerId) return;
+    setProxyBusy(true);
+    setError(null);
+    setProxyResult(null);
+    try {
+      const parsedArgs = JSON.parse(proxyArgs) as Record<string, unknown>;
+      const res = await apiFetch<Record<string, unknown>>(
+        `/api/v1/servers/${proxyServerId}/proxy-call`,
+        {
+          method: "POST",
+          body: {
+            toolName: proxyTool.trim(),
+            arguments: parsedArgs,
+            ...(proxySecretId ? { vaultSecretId: proxySecretId } : {}),
+          },
+        },
+      );
+      setProxyResult(JSON.stringify(res, null, 2));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Proxy call failed.");
+    } finally {
+      setProxyBusy(false);
+    }
+  }
+
   return (
     <div>
       <PageHeader
         title="MCP Servers & AI Agents Registry"
-        description="Register MCP tool catalogs, pause servers instantaneously, monitor agent traffic, and quarantine compromised agents."
+        description="Register MCP tool catalogs, pause servers instantaneously, test HTTP Vault-injected proxy calls, and quarantine agents."
       />
 
       {error ? (
@@ -293,19 +350,92 @@ export function RegistryPage() {
                     </div>
                   </div>
                   <p className="mt-2 text-xs text-zinc-400">{s.description || "No description."}</p>
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {s.tools.map((t) => (
-                      <span
-                        key={t.name}
-                        className="rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-300"
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {s.tools.map((t) => (
+                        <span
+                          key={t.name}
+                          className="rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-300"
+                        >
+                          {t.name} <span className="text-zinc-500">({t.baseRiskScore})</span>
+                        </span>
+                      ))}
+                    </div>
+                    {s.transport === "http" ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProxyServerId(s.id);
+                          setProxyTool(s.tools[0]?.name ?? "ping");
+                          setProxyResult(null);
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-300 hover:bg-emerald-500/20"
                       >
-                        {t.name} <span className="text-zinc-500">({t.baseRiskScore})</span>
-                      </span>
-                    ))}
+                        <Send className="h-3 w-3" /> Test Proxy
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               ))}
             </div>
+
+            {proxyServerId ? (
+              <form
+                onSubmit={runProxyTest}
+                className="space-y-3 rounded-xl border border-emerald-500/30 bg-zinc-900/70 p-4"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-emerald-300">
+                  <span>Test HTTP MCP Proxy Call (with optional Vault Bearer injection)</span>
+                  <button
+                    type="button"
+                    onClick={() => setProxyServerId(null)}
+                    className="text-zinc-400 hover:text-zinc-100"
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    required
+                    value={proxyTool}
+                    onChange={(e) => setProxyTool(e.target.value)}
+                    placeholder="Tool name"
+                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100"
+                  />
+                  <select
+                    value={proxySecretId}
+                    onChange={(e) => setProxySecretId(e.target.value)}
+                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100"
+                  >
+                    <option value="">No Vault Secret</option>
+                    {vaultSecrets.map((vs) => (
+                      <option key={vs.id} value={vs.id}>
+                        Inject {vs.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={proxyBusy}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    <Send className="h-3.5 w-3.5" /> {proxyBusy ? "Calling..." : "Send Proxy Call"}
+                  </button>
+                </div>
+                <textarea
+                  rows={2}
+                  value={proxyArgs}
+                  onChange={(e) => setProxyArgs(e.target.value)}
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-950 p-2.5 font-mono text-xs text-zinc-100"
+                />
+                {proxyResult ? (
+                  <pre className="overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-950 p-3 font-mono text-[11px] text-emerald-300">
+                    {proxyResult}
+                  </pre>
+                ) : null}
+              </form>
+            ) : null}
 
             <form
               onSubmit={registerServer}

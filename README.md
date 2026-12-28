@@ -4,7 +4,7 @@ Multi-tenant **Model Context Protocol (MCP) security gateway**, declarative poli
 
 Built with strict **TypeScript**, **Node.js 22**, built-in **`node:sqlite`** (plus **PostgreSQL 16 + RLS** production migrations), **React 19**, **Vite 6**, **Tailwind CSS 4**, **Zod**, **Docker**, and **GitHub Actions CI**.
 
-> **Status note (v1.2.0):** Local runtime persistence uses built-in `node:sqlite` (WAL + foreign keys), alongside PostgreSQL 16 + `FORCE ROW LEVEL SECURITY` migrations (`migrations/postgres/`) and a transaction helper (`src/db/postgres-adapter.ts`). Remote HTTP MCP upstream proxy forwarding (`src/mcp/http-proxy.ts`) supports AES-256-GCM Vault secret injection and hardened SSRF defenses (`v1.1.1`). Full CRUD UI/API parity and paused-server enforcement are active on `main` (`v1.2.0`).
+> **Status note (v1.4.0):** Local runtime persistence uses built-in `node:sqlite` (WAL + foreign keys), alongside PostgreSQL 16 + `FORCE ROW LEVEL SECURITY` migrations (`migrations/postgres/`, including `004_idempotency_keys.sql`) and a transaction helper (`src/db/postgres-adapter.ts`). Remote HTTP MCP upstream proxy forwarding (`src/mcp/http-proxy.ts`) supports AES-256-GCM Vault secret injection and hardened SSRF defenses (`v1.1.1`). Full CRUD UI/API parity (`v1.2.0`), modular SRP repository/router splits, per-tenant policy caching, pre-compiled glob regexes, Shannon-entropy DLP detection, persistent `Idempotency-Key` support, and a Registry HTTP Proxy Test panel are active on `main` (`v1.4.0`).
 
 ## Architecture
 
@@ -72,10 +72,11 @@ docker compose up -d --build
 npm run verify
 ```
 
-Measured locally on Node.js `v22` (December 28, 2026, `v1.2.0`):
-- `npm test`: **23/23 passed across 10 suites** (unit, DLP, policy, hash-chain, state machine, rate limiter, HTTP upstream proxy & SSRF guards, PostgreSQL 16 RLS helper, v1.1.1 bug-hunt regressions, and HTTP/MCP E2E including v1.2.0 pause/webhook/API-key parity).
-- `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run build:web`: **0 errors** (`vite build` in `3.91s`).
-- `scripts/verify-all.sh` benchmark smoke (`100` iterations, in-memory `node:sqlite`, `dryRun`): **1,565 invocations/sec**, **p50 0.492 ms**, **p95 1.123 ms**, **p99 5.402 ms** *(does not measure production network or database RTT)*.
+Measured locally on Node.js `v22` (December 28, 2026, `v1.4.0`):
+
+- `npm test`: **26/26 passed across 11 suites** (unit, DLP incl. Shannon entropy, policy cache, hash-chain, state machine, rate limiter, HTTP upstream proxy & SSRF guards, PostgreSQL 16 RLS helper, v1.1.1 bug-hunt regressions, v1.2.0 parity, and v1.4.0 idempotency/entropy/cache tests).
+- `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run build:web`: **0 errors** (`vite build` in `2.89s`).
+- `scripts/verify-all.sh` benchmark smoke (`100` iterations, in-memory `node:sqlite`, `dryRun`): **2,777 invocations/sec**, **p50 0.241 ms**, **p95 0.751 ms**, **p99 4.263 ms** (`n=500`: **2,242 invocations/sec**, **p50 0.367 ms**, **p95 0.607 ms**, **p99 2.627 ms**) _(does not measure production network or database RTT)_.
 
 ## Documentation
 
